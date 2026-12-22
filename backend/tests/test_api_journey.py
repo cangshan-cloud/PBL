@@ -31,6 +31,45 @@ SAMPLE_CSV = Path(__file__).resolve().parents[2] / "data" / "sample" / "daily_pr
 
 
 class ApiJourneyTests(unittest.TestCase):
+    def test_rolling_ic_oos_report_and_replay(self):
+        headers = self.auth("researcher", "research12345")
+        route = "/api/v1/research/composite-tasks"
+        params = {"weighting": "rolling_ic", "factors": ["momentum_20d", "reversal_5d"],
+                  "training_window": 30, "rebalance_interval": 10,
+                  "neutralization": "size", "validation_start_date": "2025-04-01"}
+        for changes, status in [({"standardize": False}, 400), ({"rebalance_interval": 0}, 422),
+                                ({"training_window": 20.5}, 422), ({"weighting": "bad"}, 422)]:
+            self.assertEqual(self.client.post(route, headers=headers, json={**params, **changes}).status_code, status)
+        response = self.client.post(route, headers=headers, json=params)
+        self.assertEqual(response.status_code, 201, response.text[:200])
+        task = response.json()
+        self.assertEqual(task["status"], "success", task.get("error_summary"))
+        result, uid = task["result"], task["id"]
+        plan = result["walk_forward"]
+        self.assertNotIn("time_split", result)
+        self.assertEqual(plan["folds"][0]["test_start"], "2025-04-01")
+        self.assertEqual(result["daily_coverage"][0]["date"], "2025-04-01")
+        self.assertEqual(plan["paired"]["paired_days"], len(result["ic_series"]))
+        self.assertAlmostEqual(plan["paired"]["after"]["ic"], result["ic_mean"])
+        self.assertEqual(result["coverage"], result["composite"]["common_coverage"])
+        self.assertEqual(sum(f["test_days"] for f in plan["folds"]), len(result["ic_series"]))
+        self.assertLess(plan["folds"][-1]["test_days"], 10)
+        report = self.client.get(f"/api/v1/reports/{uid}/delivery", headers=headers)
+        self.assertIn("滚动样本外验证", report.text)
+        replay = self.client.get(f"/api/v1/research/tasks/{uid}/reproducibility.json", headers=headers)
+        self.assertEqual(replay.json()["result"]["walk_forward"], plan)
+        from tools.verify_research_result_consistency import verify_rolling_consistency
+        saved = replay.json()["task"]["parameters"]
+        self.assertEqual(verify_rolling_consistency(result, saved)["rolling_folds"], len(plan["folds"]))
+        fold = plan["folds"][0]
+        for field, bad in [("embargo", fold["train_end"]), ("test_end", fold["test_start"]),
+                           ("weights", dict.fromkeys(fold["weights"], .5)), ("ic_mean", 1.)]:
+            old = fold[field]
+            fold[field] = bad
+            with self.assertRaisesRegex(ValueError, "rolling_ic"):
+                verify_rolling_consistency(result, saved)
+            fold[field] = old
+
     def test_neutralized_research_compares_final_scores_and_archives_exposure_checks(self):
         admin = self.auth("admin", "admin12345")
         researcher = self.auth("researcher", "research12345")

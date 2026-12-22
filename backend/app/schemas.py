@@ -42,6 +42,7 @@ class UserUpdateRequest(BaseModel):
 
 
 class ResearchRequest(BaseModel):
+    weighting: Literal["equal"] = Field(default="equal", exclude=True)
     neutralization: Literal["none", "industry", "size", "industry_size"] = "none"
     price_basis: Literal["source_close", "factor_adjusted"] = "source_close"
     factor: str = "momentum_20d"
@@ -59,6 +60,9 @@ class ResearchRequest(BaseModel):
 
 
 class CompositeResearchRequest(BaseModel):
+    weighting: Literal["equal", "rolling_ic"] = "equal"
+    training_window: int = Field(default=60, ge=20, le=252, strict=True)
+    rebalance_interval: int = Field(default=20, ge=1, le=60, strict=True)
     neutralization: Literal["none", "industry", "size", "industry_size"] = "none"
     price_basis: Literal["source_close", "factor_adjusted"] = "source_close"
     dataset_version_id: str | None = None
@@ -76,6 +80,7 @@ class CompositeResearchRequest(BaseModel):
 
 
 class HistoricalResearchRequest(BaseModel):
+    weighting: Literal["equal"] = Field(default="equal", exclude=True)
     neutralization: Literal["none"] = "none"
     dataset_version_id: str
     groups: int = Field(default=5, ge=2, le=10)

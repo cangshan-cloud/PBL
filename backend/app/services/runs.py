@@ -15,6 +15,7 @@ from app.domain.composite import combine_factor_observations
 from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
 from app.domain.research import calendar_positions, evaluate
 from app.domain.research import Observation, PriceRow
+from app.domain.walk_forward import walk_forward, summarize
 from app.domain.time_split import evaluate_time_split
 from app.models import Artifact, DatasetVersion, Experiment, FactorVersion, Run, RunLog, RunStatus
 from app.services.catalog import ensure_composite_factor, ensure_demo_catalog, ensure_factor_catalog
@@ -184,7 +185,19 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
         raise ValueError("select between two and six distinct factors")
     definitions = [get_factor(key) for key in factor_keys]
     factor_versions = {item.factor_key: item for item in ensure_factor_catalog(session)}
-    composite_factor = ensure_composite_factor(session)
+    weighting = parameters.get("weighting", "equal")
+    if weighting not in ("equal", "rolling_ic"):
+        raise ValueError("不支持的组合权重")
+    rolling = weighting == "rolling_ic"
+    if rolling and not parameters.get("standardize", True):
+        raise ValueError("滚动 IC 加权需要开启标准化")
+    for field, default, low, high in (("training_window", 60, 20, 252), ("rebalance_interval", 20, 1, 60)):
+        value = parameters.pop(field, default)
+        if rolling:
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f"{field} must be between {low} and {high}")
+            parameters[field] = value
+    composite_factor = ensure_composite_factor(session, rolling)
     dataset_id = parameters.get("dataset_version_id")
     dataset = session.get(DatasetVersion, dataset_id) if dataset_id else demo_dataset
     if dataset is None:
@@ -207,17 +220,17 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
         if lookback is not None and not 2 <= int(lookback) <= 120:
             raise ValueError("lookback must be between 2 and 120")
         version = factor_versions[definition.key]
-        components.append({"key": definition.key, "version": version.version, "lookback": lookback, "weight": 1 / len(definitions)})
+        components.append({"key": definition.key, "version": version.version, "lookback": lookback, "weight": None if rolling else 1 / len(definitions)})
     stored_parameters = {
         **parameters,
         "mode": "composite",
         "factor": composite_factor.factor_key,
         "dataset_version_id": dataset.id,
-        "weighting": "equal",
+        "weighting": weighting,
         "components": components,
     }
     experiment = Experiment(
-        name=_research_name(f"{len(components)}因子等权组合研究", parameters),
+        name=_research_name(f"{len(components)}因子{'滚动 IC 加权' if rolling else '等权'}组合研究", parameters),
         dataset_version_id=dataset.id,
         factor_version_id=composite_factor.id,
         parameters=stored_parameters,
@@ -514,22 +527,29 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             raise ValueError("selected sample contains fewer symbols than the requested groups")
         add_run_log(session, run, "sample_selected", f"样本筛选完成，共{len(resolved_symbols)}只证券")
         composite_diagnostics = None
+        rolling = parameters.get("weighting") == "rolling_ic"
         if parameters.get("mode") == "composite":
             component_observations = {
                 item["key"]: _filter_observations(
-                    calculate_factor(item["key"], rows, item.get("lookback"), market_positions=market_positions),
+                    calculate_factor(item["key"], rows, item.get("lookback"), market_positions=market_positions,
+                                     include_unlabeled=rolling),
                     parameters.get("start_date"),
                     parameters.get("end_date"),
                 )
                 for item in parameters["components"]
             }
-            observations, composite_diagnostics = combine_factor_observations(
-                component_observations,
-                {item["key"]: float(item["weight"]) for item in parameters["components"]},
-                winsorize=bool(parameters.get("winsorize", True)),
-                standardize=bool(parameters.get("standardize", True)),
-                mad_scale=float(parameters.get("mad_scale", 3.0)),
-            )
+            if rolling:
+                observations, controls, composite_diagnostics, plan, base = walk_forward(
+                    component_observations, rows, market_positions, parameters)
+                add_run_log(session, run, "walk_forward", f"完成 {len(plan['folds'])} 段滚动验证，仅汇总样本外信号")
+            else:
+                observations, composite_diagnostics = combine_factor_observations(
+                    component_observations,
+                    {item["key"]: float(item["weight"]) for item in parameters["components"]},
+                    winsorize=bool(parameters.get("winsorize", True)),
+                    standardize=bool(parameters.get("standardize", True)),
+                    mad_scale=float(parameters.get("mad_scale", 3.0)),
+                )
             add_run_log(session, run, "factor_calculated", f"{len(component_observations)}个因子完成对齐，得到{len(observations)}个共同观测")
         else:
             observations = _filter_observations(
@@ -541,7 +561,8 @@ def execute_research_run(session: Session, run_id: str) -> Run:
         run = _stop_if_cancelled(session, run_id)
         if run.status == RunStatus.CANCELLED:
             return run
-        observations, controls = prepare_signal(observations, rows, parameters, composite_diagnostics is not None)
+        if not rolling:
+            observations, controls = prepare_signal(observations, rows, parameters, composite_diagnostics is not None)
         prepared = bool(composite_diagnostics or controls)
         result = evaluate(
             observations,
@@ -556,8 +577,12 @@ def execute_research_run(session: Session, run_id: str) -> Run:
         selected_market_dates = [day for day in market_positions if
                                  (sample_start is None or day >= sample_start) and
                                  (sample_end is None or day <= sample_end)]
+        if rolling:
+            summarize(plan, base, result)
+            selected_market_dates = [d for d in selected_market_dates
+                                     if plan["folds"][0]["test_start"] <= str(d) <= plan["folds"][-1]["test_end"]]
         enrich_daily_coverage(result, selected_market_dates, candidate_counts)
-        if parameters.get("validation_start_date"):
+        if not rolling and parameters.get("validation_start_date"):
             result["time_split"] = evaluate_time_split(
                 observations, parameters["validation_start_date"], groups=int(parameters["groups"]),
                 winsorize=False if prepared else bool(parameters.get("winsorize", True)),

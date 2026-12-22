@@ -233,3 +233,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .market-audit summary { cursor: pointer; color: #176348; margin-top: 6px; }
 .market-audit code { overflow-wrap: anywhere; }
 .exposure-review p[role="note"] { color: #805517; font-size: 13px; line-height: 1.55; }
+
+.sample-config.rolling-config{grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));align-items:center}
+.rolling-config select{width:100%;height:40px;border:1px solid #dce1d8;border-radius:8px;background:white;padding:0 10px}
+.sample-config.rolling-date small{grid-column:2/-1;max-width:none;align-self:center}
+.rolling-panel{min-width:0;max-width:100%;margin:16px 0;padding:20px;font-variant-numeric:tabular-nums}
+.rolling-panel p:not(.eyebrow){font-size:13px;color:#50675b;line-height:1.7}
+.rolling-pairs{display:flex;gap:12px 22px;flex-wrap:wrap;padding:14px;background:#eef5ed;font-size:13px;border-radius:8px}
+.rolling-scroll{overflow:auto;max-height:410px;margin-top:12px}
+.rolling-scroll table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:12px}
+.rolling-scroll th,.rolling-scroll td{text-align:left;padding:11px;border-bottom:1px solid #e4ebe4;line-height:1.7}
+.rolling-scroll th{position:sticky;top:0;background:#f4f7f2}
+@media(max-width:560px){.sample-config.rolling-date small{grid-column:1/-1}.rolling-panel .section-title{flex-wrap:wrap;gap:10px}}

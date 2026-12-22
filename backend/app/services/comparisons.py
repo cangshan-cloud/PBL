@@ -138,7 +138,7 @@ def compare_runs(runs: Iterable[Run]) -> dict:
                 "observation_artifact_count": len(observation_points) if observation_points is not None else None,
                 "validation_artifact_count": sum(day.isoformat() >= cutoff for day, _ in observation_points)
                 if observation_points is not None and cutoff else None,
-                "requested_validation_start_date": parameters.get("validation_start_date"),
+                "requested_validation_start_date": None if result.get("walk_forward") else parameters.get("validation_start_date"),
             }
         )
 

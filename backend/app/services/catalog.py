@@ -45,20 +45,21 @@ def ensure_factor_catalog(session: Session) -> list[FactorVersion]:
     return factors
 
 
-def ensure_composite_factor(session: Session) -> FactorVersion:
+def ensure_composite_factor(session: Session, rolling: bool = False) -> FactorVersion:
+    key = "rolling_ic_composite" if rolling else "equal_weight_composite"
     factor = session.scalar(
         select(FactorVersion).where(
-            FactorVersion.factor_key == "equal_weight_composite",
+            FactorVersion.factor_key == key,
             FactorVersion.version == "1.0.0",
         )
     )
     if factor is None:
         factor = FactorVersion(
-            factor_key="equal_weight_composite",
-            name="等权多因子组合",
+            factor_key=key,
+            name="滚动 IC 加权组合" if rolling else "等权多因子组合",
             category="composite",
             version="1.0.0",
-            formula="sum(zscore(component_i) * weight_i)",
+            formula="sum(z_i * mean_ic_i) / sum(abs(mean_ic_i))" if rolling else "sum(zscore(component_i) * weight_i)",
             description="各成分因子按日预处理后，在共同样本上使用归一化权重合成。",
             parameter_schema={"factors": {"type": "array", "minItems": 2, "maxItems": 6}},
         )

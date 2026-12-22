@@ -177,6 +177,60 @@ def verify_time_split_consistency(result: dict) -> dict[str, int]:
     return summary
 
 
+def verify_rolling_consistency(result: dict, params: dict) -> dict[str, int]:
+    """Rebuild each fit from saved component ICs without invoking the engine."""
+    plan = result.get("walk_forward")
+    if not isinstance(plan, dict) or params.get("weighting") != "rolling_ic" or "time_split" in result:
+        raise ValueError("rolling_ic: inconsistent validation mode")
+    window, step = params["training_window"], params["rebalance_interval"]
+    if not (20 <= window <= 252 and 1 <= step <= 60 and plan["training_window"] == window
+            and plan["rebalance_interval"] == step and params["standardize"]):
+        raise ValueError("rolling_ic: inconsistent fitting parameters")
+    folds, history, keys = plan["folds"], plan["training_ic"], params["factors"]
+    _, days = _dated_rows(result["daily_coverage"], "rolling_ic.coverage")
+    if not days or len(folds) != math.ceil(len(days) / step):
+        raise ValueError("rolling_ic: invalid fold count")
+    embargo = folds[0]["embargo"]
+    prefix = sorted(d for d in history if d < embargo)
+    cutoff = params.get("validation_start_date")
+    if len(prefix) != window or embargo >= days[0] or (cutoff and not embargo < cutoff <= days[0]):
+        raise ValueError("rolling_ic: initial boundary mismatch")
+    calendar = prefix + [embargo] + days
+    for day in calendar:
+        date.fromisoformat(day)
+    daily = {r["date"]: r for r in result["ic_series"]}
+    expected_history = set()
+    for index, fold in enumerate(folds):
+        offset = index * step
+        train = calendar[offset:offset + window]
+        test = days[offset:offset + step]
+        expected_history.update(train)
+        if (fold["train_start"], fold["train_end"], fold["embargo"], fold["test_start"],
+                fold["test_end"], fold["test_days"]) != (
+                train[0], train[-1], calendar[offset + window], test[0], test[-1], len(test)):
+            raise ValueError("rolling_ic: overlapping or incorrect fold boundaries")
+        if set(fold["weights"]) != set(keys) or set(fold["mean_ic"]) != set(keys):
+            raise ValueError("rolling_ic: inconsistent components")
+        valid = [history[d] for d in train if all(history[d][k] is not None for k in keys)]
+        if len(valid) < math.ceil(window * .8) or len(valid) != fold["valid_days"]:
+            raise ValueError("rolling_ic: insufficient or incorrect training coverage")
+        means = {k: fmean(_number(r[k], "training IC") for r in valid) for k in keys}
+        norm = sum(map(abs, means.values()))
+        if norm <= 1e-12:
+            raise ValueError("rolling_ic: zero norm")
+        for k in keys:
+            _close(fold["mean_ic"][k], means[k], "rolling_ic.mean")
+            _close(fold["weights"][k], means[k] / norm, "rolling_ic.weight")
+        for metric in ("ic", "rank_ic"):
+            values = [daily[d][metric] for d in test if d in daily and daily[d][metric] is not None]
+            if len(values) != fold["valid_" + metric + "_days"]:
+                raise ValueError("rolling_ic: invalid test coverage")
+            _optional_close(fold[metric + "_mean"], fmean(values) if values else None, "rolling_ic." + metric)
+    if set(history) != expected_history:
+        raise ValueError("rolling_ic: unexpected training dates")
+    return {"rolling_folds": len(folds), "rolling_training_dates": len(history)}
+
+
 def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) -> dict[str, int]:
     bundle = load_verified_export(bundle_path, require_v2=require_v2)
     result = bundle["result"]
@@ -340,7 +394,9 @@ def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) ->
     task = bundle.get("task")
     parameters = task.get("parameters") if isinstance(task, dict) else None
     declared_cutoff = parameters.get("validation_start_date") if isinstance(parameters, dict) else None
-    if "time_split" in result:
+    if "walk_forward" in result or (parameters or {}).get("weighting") == "rolling_ic":
+        summary.update(verify_rolling_consistency(result, parameters or {}))
+    elif "time_split" in result:
         if not isinstance(result["time_split"], dict) or declared_cutoff != result["time_split"].get("validation_start_date"):
             raise ValueError("time_split: cutoff differs from declared task parameter")
         summary.update(verify_time_split_consistency(result))

@@ -81,6 +81,29 @@ def _dataset_risk_disclosures(dataset, parameters: dict | None = None) -> list[s
     return warnings
 
 
+def _rolling_table(plan):
+    if not plan:
+        return ""
+    paired = plan["paired"]
+    rows = []
+    for fold in plan["folds"]:
+        weights = "<br>".join(f"{html.escape(k)} {_fmt(fold['mean_ic'][k])} / {_fmt(w, True)}"
+                              for k, w in fold["weights"].items())
+        rows.append(f"<tr><td>{fold['train_start']} 至 {fold['train_end']}<br>有效 {fold['valid_days']} 日</td>"
+                    f"<td>{fold['embargo']}</td><td>{fold['test_start']} 至 {fold['test_end']}</td>"
+                    f"<td>{weights}</td><td>{_fmt(fold['ic_mean'])} / {_fmt(fold['rank_ic_mean'])}</td></tr>")
+    return (
+        f"<h2>滚动样本外验证 · {len(rows)} 段</h2><p>下列汇总仅覆盖样本外信号。"
+        f"每 {plan['rebalance_interval']} 个市场日重估一次，用此前 {plan['training_window']} 日共同有效的"
+        "成分日 IC 均值除以各均值绝对值之和，保留正负号。每次隔离前一日，段内冻结权重。"
+        "早期验证收益实现后可进入后续训练。反复调参会削弱验证独立性。</p>"
+        f"<p>共同有效 {paired['paired_days']} 日，等权 IC {_fmt(paired['before']['ic'])}，"
+        f"滚动 IC {_fmt(paired['after']['ic'])}。缺次日收益排除 {plan['excluded_labels']} 条。</p>"
+        "<div class='month-table'><table><thead><tr><th>训练期</th><th>隔离日</th><th>样本外</th>"
+        "<th>成分均值 / 权重</th><th>IC / Rank IC</th></tr></thead><tbody>"
+        + "".join(rows) + "</tbody></table></div>")
+
+
 def _fmt(value: float | int | None, percent: bool = False) -> str:
     if value is None:
         return "—"
@@ -276,7 +299,7 @@ def _exposure_section(result: dict) -> str:
         return "<p>本次检验未控制行业或市值暴露。</p>"
     label = {"industry": "行业", "size": "对数总市值", "industry_size": "行业与对数总市值"}[info["mode"]]
     daily = info["daily"]
-    target = ("等权合成后的组合得分。成分 IC 和相关矩阵仍描述调整前的成分" if info["target"] == "composite"
+    target = ("合成后的组合得分。成分 IC 和相关矩阵仍描述调整前的成分" if info["target"] == "composite"
               else "单因子得分")
     correlations = [abs(d["log_size_correlation"]) for d in daily if d["log_size_correlation"] is not None]
     comparison = []
@@ -400,7 +423,7 @@ def build_report_html(run: Run, result: dict) -> str:
         components = experiment.parameters.get("components", [])
         component_rows = "".join(
             f"<tr><td>{html.escape(str(item['key']))}</td><td>{html.escape(str(item['version']))}</td>"
-            f"<td>{html.escape(str(item.get('lookback') or '当日'))}</td><td>{_fmt(item['weight'], True)}</td></tr>"
+            f"<td>{html.escape(str(item.get('lookback') or '当日'))}</td><td>{_fmt(item['weight'], True) if item.get('weight') is not None else '滚动估计'}</td></tr>"
             for item in components
         )
         correlation_values = {
@@ -510,6 +533,7 @@ body{{font-family:Inter,'PingFang SC','Microsoft YaHei',sans-serif;color:#173128
 @media print{{.month-table{{overflow:visible}}.month-table table{{font-size:10pt}}thead{{display:table-header-group}}tr,h3{{break-inside:avoid}}h3{{break-after:avoid}}}}
 </style></head><body><main>
 <header><p class="tag">FACTORLAB · {report_kind}</p><h1>{html.escape(experiment.name)}</h1><p>报告由结构化研究结果自动生成，所有版本与参数均绑定到本次Run。价格口径：{price_basis_text}。</p></header>
+{_rolling_table(result.get("walk_forward"))}
 {demo_disclosure}
 <h2>一、研究摘要</h2><div class="grid"><div class="metric">有效观测<b>{int(result.get('coverage', 0))}</b></div><div class="metric">IC均值<b>{_fmt(result.get('ic_mean'))}</b></div><div class="metric">Rank IC<b>{_fmt(result.get('rank_ic_mean'))}</b></div><div class="metric">ICIR（未年化）<b>{_fmt(result.get('icir'))}</b></div><div class="metric">IC为正比例<b>{_fmt(result.get('ic_positive_ratio'), True)}</b></div><div class="metric">毛多空累计收益<b>{_fmt(result.get('long_short_total_return'), True)}</b></div><div class="metric">成本后多空累计收益<b>{_fmt(result.get('long_short_net_total_return'), True)}</b></div><div class="metric">单边成本假设<b>{_fmt(result.get('transaction_cost_bps'))} bps</b></div><div class="metric">多空日均毛收益<b>{_fmt(result.get('long_short_mean'), True)}</b></div><div class="metric">多空平均双边换手<b>{_fmt(result.get('long_short_turnover'), True)}</b></div><div class="metric">头部组换手率<b>{_fmt(result.get('top_group_turnover'), True)}</b></div></div>
 {_research_brief(result)}

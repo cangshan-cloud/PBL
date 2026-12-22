@@ -177,3 +177,19 @@ test("neutralization binds results to the specific exposure controls and rejects
   }
   assert.equal(buildResearchConfiguration({ ...controlled, mode: "historical" }).parameters?.neutralization, undefined);
 });
+
+test("rolling composite fits and cutoff bind the result to its submitted configuration", () => {
+  const input = {...base, mode: "composite" as const, rollingIc: true, validationStart: "2025-05-02"};
+  const built = buildResearchConfiguration(input);
+  assert.equal(built.parameters?.weighting, "rolling_ic");
+  assert.equal(built.parameters?.training_window, 60);
+  assert.equal(built.parameters?.rebalance_interval, 20);
+  assert.equal(built.parameters?.validation_start_date, "2025-05-02");
+  for (const change of [{trainingWindow: 19}, {rebalanceInterval: 1.2}, {standardize: false}]) {
+    assert.ok(validateResearchConfiguration({...input, ...change}));
+  }
+  for (const change of [{trainingWindow: 90}, {rebalanceInterval: 5}, {rollingIc: false}]) {
+    assert.notEqual(buildResearchConfiguration({...input, ...change}).key, built.key);
+  }
+  assert.equal(buildResearchConfiguration({...base, rollingIc: true}).key, buildResearchConfiguration(base).key);
+});

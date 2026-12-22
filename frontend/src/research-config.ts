@@ -9,6 +9,9 @@ export type ResearchConfigurationInput = {
   factorId: string | null;
   factorDefaultLookback: number | null;
   compositeFactors: string[];
+  rollingIc?: boolean;
+  trainingWindow?: number;
+  rebalanceInterval?: number;
   lookback: number;
   groups: number;
   winsorize: boolean;
@@ -61,7 +64,13 @@ export function validateResearchConfiguration(
   }
   if (input.mode === "single" && input.factorDefaultLookback !== null &&
       (!Number.isInteger(input.lookback) || input.lookback < 2 || input.lookback > 120)) return "回看窗口须为 2～120 的整数";
-  if (input.mode === "composite" && (input.compositeFactors.length < 2 || input.compositeFactors.length > 6)) return "等权多因子须选择 2～6 个因子";
+  if (input.mode === "composite" && input.rollingIc) {
+    const window = input.trainingWindow ?? 60, step = input.rebalanceInterval ?? 20;
+    if (!input.standardize) return "滚动 IC 加权需要开启标准化";
+    if (!Number.isInteger(window) || window < 20 || window > 252) return "训练窗口须为 20～252 天的整数";
+    if (!Number.isInteger(step) || step < 1 || step > 60) return "权重更新间隔须为 1～60 天的整数";
+  }
+  if (input.mode === "composite" && (input.compositeFactors.length < 2 || input.compositeFactors.length > 6)) return "多因子组合须选择 2～6 个因子";
   if (!Number.isFinite(input.transactionCostBps) || input.transactionCostBps < 0 || input.transactionCostBps > 100) return "单边成本须在 0～100 bps 之间";
   if (input.sampleStart && input.sampleEnd && input.sampleStart > input.sampleEnd) return "因子起始日不能晚于结束日";
   if (input.validationStart && input.sampleStart && input.validationStart <= input.sampleStart) return "验证起始日必须晚于因子起始日";
@@ -102,7 +111,10 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
     ? { dataset_version_id: datasetId, groups,
         ...(input.historicalSplitEnabled ? { validation_start_date: "2024-07-01" } : {}) }
     : mode === "composite"
-    ? { factors: [...input.compositeFactors], ...ordinary }
+    ? { factors: [...input.compositeFactors], ...ordinary, ...(input.rollingIc ? {
+        weighting: "rolling_ic", training_window: input.trainingWindow ?? 60,
+        rebalance_interval: input.rebalanceInterval ?? 20,
+      } : {}) }
     : !input.factorId ? null
     : { factor: input.factorId, ...ordinary, ...(input.factorDefaultLookback !== null ? { lookback: input.lookback } : {}) };
   return { parameters, key: JSON.stringify({ mode, parameters }) };
