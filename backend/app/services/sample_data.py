@@ -31,8 +31,8 @@ def load_price_file(path: Path, expected_checksum: str | None = None) -> list[Pr
 
     return [
         PriceRow(
-            date.fromisoformat(row["trade_date"]),
-            row["symbol"],
+            date.fromisoformat(row["trade_date"].strip()),
+            row["symbol"].strip(),
             float(row["close"]),
             turnover_rate=optional_number(row, "turnover_rate"),
             total_mv=optional_number(row, "total_mv"),

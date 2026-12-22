@@ -9,7 +9,7 @@ from datetime import date
 from statistics import fmean, pstdev
 
 from app.domain.research import evaluate
-from app.models import Run, RunStatus
+from app.models import DatasetVersion, Run, RunStatus
 from app.services.observation_artifact import read_observation_artifact
 
 
@@ -47,6 +47,23 @@ def _dataset_source_kind(dataset: DatasetVersion) -> str:
     if dataset.dataset_key == "hs300_2024" and report.get("dataset_kind") == "hs300_bundle_v1":
         return "historical_bundle"
     return "imported_csv"
+
+
+def _summarize_ic_dates(points: dict[str, dict], dates: set[str]) -> dict:
+    """Aggregate only the supplied intersection of valid Pearson IC dates."""
+    series = [points[day] for day in sorted(dates)]
+    values = [float(point["ic"]) for point in series]
+    ranks = [_finite_metric(point.get("rank_ic")) for point in series]
+    valid_ranks = [float(value) for value in ranks if value is not None]
+    mean = fmean(values) if values else None
+    deviation = pstdev(values) if len(values) > 1 and max(values) - min(values) > 1e-12 else None
+    return {
+        "ic_mean": mean,
+        "rank_ic_mean": fmean(valid_ranks) if valid_ranks else None,
+        "icir": mean / deviation if mean is not None and deviation else None,
+        "ic_positive_ratio": sum(value > 0 for value in values) / len(values) if values else None,
+        "rank_ic_valid_dates": len(valid_ranks),
+    }
 
 
 def compare_runs(runs: Iterable[Run]) -> dict:
@@ -162,18 +179,7 @@ def compare_runs(runs: Iterable[Run]) -> dict:
     common_dates = set.intersection(*date_sets) if date_sets else set()
     common_group_dates = set.intersection(*group_date_sets) if group_date_sets else set()
     for item, points in zip(items, ic_maps):
-        ic_values = [float(points[day]["ic"]) for day in sorted(common_dates)]
-        rank_values = [_finite_metric(points[day].get("rank_ic")) for day in sorted(common_dates)]
-        rank_values = [float(value) for value in rank_values if value is not None]
-        mean = fmean(ic_values) if ic_values else None
-        deviation = (0.0 if max(ic_values) - min(ic_values) <= 1e-12 else pstdev(ic_values)) if len(ic_values) > 1 else None
-        item["common_date_ic"] = {
-            "ic_mean": mean,
-            "rank_ic_mean": fmean(rank_values) if rank_values else None,
-            "icir": mean / deviation if mean is not None and deviation else None,
-            "ic_positive_ratio": sum(value > 0 for value in ic_values) / len(ic_values) if ic_values else None,
-            "rank_ic_valid_dates": len(rank_values),
-        }
+        item["common_date_ic"] = _summarize_ic_dates(points, common_dates)
     if len({item["transaction_cost_bps"] for item in items}) > 1:
         warnings.append("所选任务的成本假设不同，成本后收益不能直接归因于因子差异。")
     if any(item["metrics"].get("long_short_net_total_return") is None for item in items):
@@ -207,7 +213,9 @@ def compare_runs(runs: Iterable[Run]) -> dict:
             if any((item["retention_ratio"] or 0) > 1 for item in matched_sample["items"]):
                 warnings.append("严格样本观测数超过某个任务保存的原观测数，需核对指标与观测产物一致性。")
             if not matched_sample["available"]:
-                warnings.append("共同证券日期样本未使每个任务形成有效 IC 截面；严格样本 IC 不可横向比较。")
+                warnings.append("全区间严格样本不可比较。" + matched_sample["reason"])
+            elif matched_sample["ic_date_sets_differ"]:
+                warnings.append("全区间严格样本中各任务的有效 IC 日期不同，摘要仅统计共同有效日期。")
         else:
             matched_sample = {"available": False, "reason": "所选任务没有共同证券日期观测，无法重算严格样本 IC。"}
             warnings.append("所选任务没有共同证券日期观测，严格样本 IC 不可比较。")
@@ -227,7 +235,9 @@ def compare_runs(runs: Iterable[Run]) -> dict:
                 if any((item["retention_ratio"] or 0) > 1 for item in matched_validation_sample["items"]):
                     warnings.append("验证期严格样本观测数超过某个任务保存的验证期原观测数，需核对产物一致性。")
                 if not matched_validation_sample["available"]:
-                    warnings.append("验证期共同证券日期样本未使每个任务形成有效 IC 截面；验证期严格样本 IC 不可横向比较。")
+                    warnings.append("验证期严格样本不可比较。" + matched_validation_sample["reason"])
+                elif matched_validation_sample["ic_date_sets_differ"]:
+                    warnings.append("验证期严格样本中各任务的有效 IC 日期不同，摘要仅统计共同有效日期。")
             else:
                 matched_validation_sample = {"available": False, "reason": "同一验证期起始日之后没有共同证券日期观测。"}
                 warnings.append("同一验证期起始日之后没有共同证券日期观测；验证期严格样本 IC 不可比较。")
@@ -266,8 +276,8 @@ def _matched_ic_summary(
             for points in observation_maps[1:])
         for key in ordered_keys
     )
-    matched_items = []
-    for run, item, points, source_count in zip(selected, items, observation_maps, source_counts):
+    daily_maps = []
+    for run, points in zip(selected, observation_maps):
         params = run.experiment.parameters
         composite = params.get("mode") in {"composite", "historical_hs300_2024"}
         matched = evaluate(
@@ -277,33 +287,41 @@ def _matched_ic_summary(
             mad_scale=float(params.get("mad_scale", 3)),
             transaction_cost_bps=float(params.get("transaction_cost_bps", 0)),
         )
-        matched_items.append({"run_id": item["run_id"],
-                              "ic_mean": matched["ic_mean"],
-                              "rank_ic_mean": matched["rank_ic_mean"],
-                              "icir": matched["icir"],
-                              "ic_positive_ratio": matched["ic_positive_ratio"],
-                              "valid_ic_dates": sum(point["ic"] is not None for point in matched["ic_series"]),
+        daily_maps.append({point["date"]: point for point in matched["ic_series"] if point["ic"] is not None})
+
+    # A factor may become constant only after restricting the stock universe.
+    # Positive per-run counts alone do not establish a single comparable day.
+    common_dates = set.intersection(*(set(points) for points in daily_maps))
+    matched_items = []
+    for item, points, source_count in zip(items, daily_maps, source_counts):
+        summary = _summarize_ic_dates(points, common_dates)
+        summary.pop("rank_ic_valid_dates")
+        matched_items.append({"run_id": item["run_id"], **summary,
+                              "valid_ic_dates": len(common_dates),
                               "source_observation_count": source_count,
                               "retention_ratio": len(ordered_keys) / source_count if source_count and source_count > 0 else None})
-    minimum_valid_days = min(item["valid_ic_dates"] for item in matched_items)
-    valid_for_all = minimum_valid_days > 0
-    return {"available": valid_for_all,
-            **({} if valid_for_all else {"reason": "至少一个任务在共同证券日期样本上没有有效 IC 截面。"}),
+    reason = ("至少一个任务在共同证券日期样本上没有有效 IC 截面。" if not all(daily_maps)
+              else "各任务在共同证券日期样本上均有有效 IC 截面，但没有共同有效 IC 日期。")
+    evidence = _ic_evidence(len(common_dates)) if common_dates else {"level": "insufficient", "note": reason}
+    return {"available": bool(common_dates),
+            **({} if common_dates else {"reason": reason}),
             "observation_count": len(ordered_keys),
             "date_count": len({key[0] for key in ordered_keys}),
             "label_mismatch_count": label_mismatch_count, "items": matched_items,
-            "min_valid_ic_dates": minimum_valid_days,
+            # Preserve the existing export key. All items now use these same dates.
+            "min_valid_ic_dates": len(common_dates),
+            "ic_date_sets_differ": any(len(points) != len(common_dates) for points in daily_maps),
             "min_retention_ratio": min(item["retention_ratio"] for item in matched_items)
             if all(item["retention_ratio"] is not None for item in matched_items) else None,
-            "evidence": _ic_evidence(minimum_valid_days)}
+            "evidence": evidence}
 
 
 def _ic_evidence(valid_days: int) -> dict[str, str]:
     if valid_days < 20:
-        return {"level": "insufficient", "note": "最少有效 IC 日不足 20；只能说明可计算，不能评价稳定性。"}
+        return {"level": "insufficient", "note": "共同样本不足 20 个有效交易日，只能说明可计算，不能评价稳定性。"}
     if valid_days < 60:
-        return {"level": "limited", "note": "最少有效 IC 日为 20—59；样本基础有限，不应据此断言稳定性。"}
-    return {"level": "descriptive", "note": "最少有效 IC 日达到 60；仍是描述性回溯，不代表显著性或未来表现。"}
+        return {"level": "limited", "note": "共同样本有 20—59 个有效交易日，样本基础有限，不应据此断言稳定性。"}
+    return {"level": "descriptive", "note": "共同样本达到 60 个有效交易日，仍属描述性回溯，不代表显著性或未来表现。"}
 
 
 def _difference(value: object, baseline: object) -> float | int | None:
@@ -370,7 +388,7 @@ def comparison_csv(result: dict) -> bytes:
     if matched["available"]:
         section_row()
         section_row("严格样本IC摘要")
-        section_row("最少有效IC日", matched["min_valid_ic_dates"])
+        section_row("共同有效IC日", matched["min_valid_ic_dates"])
         section_row("证据提示", matched["evidence"]["note"])
         strict_writer = csv.DictWriter(stream, fieldnames=["run_id", "ic_mean", "rank_ic_mean", "icir", "ic_positive_ratio", "valid_ic_dates", "source_observation_count", "retention_ratio"], lineterminator="\n")
         strict_writer.writeheader()
@@ -384,7 +402,7 @@ def comparison_csv(result: dict) -> bytes:
         section_row("验证期起始日", validation_matched["validation_start_date"])
         section_row("共同证券日期观测数", validation_matched["observation_count"])
         section_row("共同证券日期收益标签差异数", validation_matched["label_mismatch_count"])
-        section_row("最少有效IC日", validation_matched["min_valid_ic_dates"])
+        section_row("共同有效IC日", validation_matched["min_valid_ic_dates"])
         section_row("证据提示", validation_matched["evidence"]["note"])
         strict_writer = csv.DictWriter(stream, fieldnames=["run_id", "ic_mean", "rank_ic_mean", "icir", "ic_positive_ratio", "valid_ic_dates", "source_observation_count", "retention_ratio"], lineterminator="\n")
         strict_writer.writeheader()
@@ -447,7 +465,7 @@ def comparison_html(result: dict) -> str:
     matched_section = (
         f"<p>共同证券日期观测 {matched['observation_count']} 条，涉及 {matched['date_count']} 天；"
         f"次日收益标签差异 {matched['label_mismatch_count']} 条。各任务按原预处理口径重算截面 IC。"
-        f"最少有效 IC 日 {matched['min_valid_ic_dates']}；{html.escape(matched['evidence']['note'])}</p>"
+        f"共同有效 IC 日 {matched['min_valid_ic_dates']} 天。{html.escape(matched['evidence']['note'])}</p>"
         f"<table><thead><tr><th>指标</th>{headers}</tr></thead><tbody>{matched_rows}</tbody></table>"
         if matched["available"] else f"<p>{html.escape(matched['reason'])}</p>"
     )
@@ -463,7 +481,7 @@ def comparison_html(result: dict) -> str:
         f"<p>验证期从 {html.escape(validation_matched['validation_start_date'])} 开始；共同证券日期观测 "
         f"{validation_matched['observation_count']} 条，涉及 {validation_matched['date_count']} 天；"
         f"次日收益标签差异 {validation_matched['label_mismatch_count']} 条。"
-        f"最少有效 IC 日 {validation_matched['min_valid_ic_dates']}；{html.escape(validation_matched['evidence']['note'])}"
+        f"共同有效 IC 日 {validation_matched['min_valid_ic_dates']} 天。{html.escape(validation_matched['evidence']['note'])}"
         f"仅重算 IC，不重算交易收益。</p>"
         f"<table><thead><tr><th>指标</th>{headers}</tr></thead><tbody>{validation_matched_rows}</tbody></table>"
         if validation_matched["available"] else f"<p>{html.escape(validation_matched['reason'])}</p>"

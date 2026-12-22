@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.domain.factors import FACTOR_REGISTRY, get_factor
 from app.db import Base, engine, get_db
 from app.auth import authenticate, create_access_token, get_current_user, require_roles
-from app.models import Run, RunStatus, User, UserRole
+from app.models import DatasetVersion, Run, RunLog, RunStatus, User, UserRole
 from app.schemas import ComparisonRequest, CompositeResearchRequest, DatasetPreviewResponse, DatasetVersionResponse, HistoricalBundleRegistrationRequest, HistoricalResearchRequest, LoginRequest, ReportSummaryResponse, ResearchRequest, RunLogResponse, RunResponse, TokenResponse, UserCreateRequest, UserResponse, UserUpdateRequest
 from app.services.catalog import ensure_composite_factor, ensure_demo_catalog, ensure_factor_catalog
 from app.services.cn_csv_adapter import adapt_cn_stock_csv
@@ -126,6 +126,14 @@ def factors(_: User = Depends(get_current_user)) -> list[dict]:
     return [definition.public_dict() for definition in FACTOR_REGISTRY.values()]
 
 
+def _dataset_response(dataset: DatasetVersion, user: User) -> DatasetVersionResponse:
+    response = DatasetVersionResponse.model_validate(dataset)
+    if user.role == UserRole.ADMIN:
+        response.created_by = dataset.created_by_username
+        response.published_by = dataset.published_by_username
+    return response
+
+
 @app.post("/api/v1/datasets/import", response_model=DatasetVersionResponse, status_code=201)
 async def import_dataset(
     dataset_key: str = Form(...),
@@ -133,24 +141,25 @@ async def import_dataset(
     normalize_cn_csv: bool = Form(False),
     expected_source_sha256: str | None = Form(None),
     file: UploadFile = File(...),
-    _: User = Depends(require_roles(UserRole.ADMIN)),
+    admin: User = Depends(require_roles(UserRole.ADMIN)),
     session: Session = Depends(get_db),
 ) -> DatasetVersionResponse:
     settings = get_settings()
     content = await file.read(settings.max_upload_bytes + 1)
     if len(content) > settings.max_upload_bytes:
         raise HTTPException(413, f"上传文件不能超过{settings.max_upload_bytes // 1024 // 1024}MB")
+    source_sha256 = hashlib.sha256(content).hexdigest() if normalize_cn_csv else None
     if expected_source_sha256 is not None:
         if not normalize_cn_csv or not re.fullmatch(r"[0-9a-f]{64}", expected_source_sha256):
             raise HTTPException(400, "预览文件SHA-256格式无效或未启用适配")
-        if hashlib.sha256(content).hexdigest() != expected_source_sha256:
+        if source_sha256 != expected_source_sha256:
             raise HTTPException(409, "导入文件与适配预览文件不一致，请重新预览")
     try:
         adapter_report = None
         if normalize_cn_csv:
             adapted = adapt_cn_stock_csv(content)
             content = adapted.content
-            adapter_report = {"adapter_report": adapted.report}
+            adapter_report = {"adapter_report": {**adapted.report, "source_sha256": source_sha256}}
         dataset = import_csv(
             session,
             content=content,
@@ -159,27 +168,29 @@ async def import_dataset(
             name=name,
             data_root=settings.data_root,
             quality_metadata=adapter_report,
+            created_by=admin.username,
         )
     except DatasetValidationError as exc:
         raise HTTPException(422, detail={"message": str(exc), "quality_report": exc.report}) from exc
-    return DatasetVersionResponse.model_validate(dataset)
+    return _dataset_response(dataset, admin)
 
 
 @app.post("/api/v1/datasets/register-hs300-bundle", response_model=DatasetVersionResponse, status_code=201)
 def register_historical_bundle(
     request: HistoricalBundleRegistrationRequest,
-    _: User = Depends(require_roles(UserRole.ADMIN)),
+    admin: User = Depends(require_roles(UserRole.ADMIN)),
     session: Session = Depends(get_db),
 ) -> DatasetVersionResponse:
     try:
-        dataset = register_hs300_bundle(session, bundle_id=request.bundle_id, data_root=get_settings().data_root)
+        dataset = register_hs300_bundle(session, bundle_id=request.bundle_id, data_root=get_settings().data_root,
+                                        created_by=admin.username)
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
     except DatasetValidationError as exc:
         raise HTTPException(422, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    return DatasetVersionResponse.model_validate(dataset)
+    return _dataset_response(dataset, admin)
 
 
 @app.post("/api/v1/datasets/adapt/preview")
@@ -200,16 +211,16 @@ async def preview_adapted_dataset(
 
 
 @app.get("/api/v1/datasets", response_model=list[DatasetVersionResponse])
-def datasets(_: User = Depends(get_current_user), session: Session = Depends(get_db)) -> list[DatasetVersionResponse]:
-    return [DatasetVersionResponse.model_validate(item) for item in list_dataset_versions(session)]
+def datasets(user: User = Depends(get_current_user), session: Session = Depends(get_db)) -> list[DatasetVersionResponse]:
+    return [_dataset_response(item, user) for item in list_dataset_versions(session)]
 
 
 @app.get("/api/v1/datasets/{dataset_id}", response_model=DatasetVersionResponse)
-def dataset_detail(dataset_id: str, _: User = Depends(get_current_user), session: Session = Depends(get_db)) -> DatasetVersionResponse:
+def dataset_detail(dataset_id: str, user: User = Depends(get_current_user), session: Session = Depends(get_db)) -> DatasetVersionResponse:
     dataset = get_dataset_version(session, dataset_id)
     if dataset is None:
         raise HTTPException(404, "数据版本不存在")
-    return DatasetVersionResponse.model_validate(dataset)
+    return _dataset_response(dataset, user)
 
 
 @app.get("/api/v1/datasets/{dataset_id}/preview", response_model=DatasetPreviewResponse)
@@ -226,17 +237,17 @@ def dataset_preview(dataset_id: str, limit: int = 20, _: User = Depends(get_curr
 
 
 @app.post("/api/v1/datasets/{dataset_id}/publish", response_model=DatasetVersionResponse)
-def publish_dataset(dataset_id: str, _: User = Depends(require_roles(UserRole.ADMIN)), session: Session = Depends(get_db)) -> DatasetVersionResponse:
+def publish_dataset(dataset_id: str, admin: User = Depends(require_roles(UserRole.ADMIN)), session: Session = Depends(get_db)) -> DatasetVersionResponse:
     dataset = get_dataset_version(session, dataset_id)
     if dataset is None:
         raise HTTPException(404, "数据版本不存在")
     try:
-        dataset = publish_dataset_version(session, dataset)
+        dataset = publish_dataset_version(session, dataset, published_by=admin.username)
     except FileNotFoundError as exc:
         raise HTTPException(410, "数据文件已丢失，不能发布") from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    return DatasetVersionResponse.model_validate(dataset)
+    return _dataset_response(dataset, admin)
 
 
 @app.post("/api/v1/research/tasks", response_model=RunResponse, status_code=201)
@@ -421,7 +432,13 @@ def cancel_task(task_id: str, user: User = Depends(require_roles(UserRole.ADMIN,
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     if run.status == RunStatus.CANCELLED and get_settings().task_execution_mode != "inline":
-        celery_app.control.revoke(run.id, terminate=False)
+        try:
+            celery_app.control.revoke(run.id, terminate=False)
+        except (OperationalError, OSError):
+            # A delayed delivery cannot claim an already cancelled database row.
+            session.add(RunLog(run_id=run.id, level="warning", event="revoke_unconfirmed",
+                               message="任务已取消，未能确认队列撤销通知。迟到的消息将跳过执行。"))
+            session.commit()
     return serialize_run(run)
 
 

@@ -1,4 +1,4 @@
-"""Reconcile browser-downloaded daily series and coverage CSVs with one reproducibility JSON.
+"""Reconcile daily series, coverage and component IC CSVs with one reproducibility JSON.
 
 This is a read-only export check, not an independent factor or market-data audit.
 """
@@ -26,6 +26,10 @@ DAILY_COVERAGE_FIELDS = (
     "run_id", "date", "candidate_symbols", "eligible_symbols", "coverage_ratio",
     "excluded_symbols", "ic_status", "group_status",
 )
+COMPONENT_IC_FIELDS = (
+    "run_id", "factor", "ic_mean", "rank_ic_mean", "valid_ic_dates", "signal_date_count", "common_coverage",
+)
+COMPONENT_IC_DAILY_FIELDS = ("run_id", "factor", "date", "ic", "rank_ic", "observations")
 
 
 def _rows(path: Path, fields: tuple[str, ...]) -> list[dict[str, str]]:
@@ -67,8 +71,12 @@ def _verify(path: Path, fields: tuple[str, ...], expected: list[dict[str, object
 def verify_series_exports(bundle_path: Path, ic_path: Path | None = None,
                           long_short_path: Path | None = None,
                           group_nav_path: Path | None = None,
-                          daily_coverage_path: Path | None = None, *, require_v2: bool = False) -> dict[str, int]:
-    if all(path is None for path in (ic_path, long_short_path, group_nav_path, daily_coverage_path)):
+                          daily_coverage_path: Path | None = None, *,
+                          component_ic_path: Path | None = None,
+                          component_ic_daily_path: Path | None = None,
+                          require_v2: bool = False) -> dict[str, int]:
+    if all(path is None for path in (ic_path, long_short_path, group_nav_path, daily_coverage_path,
+                                     component_ic_path, component_ic_daily_path)):
         raise ValueError("provide at least one series CSV")
     bundle = load_verified_export(bundle_path, require_v2=require_v2)
     task = bundle.get("task")
@@ -76,6 +84,8 @@ def verify_series_exports(bundle_path: Path, ic_path: Path | None = None,
     if not isinstance(run_id, str) or not run_id:
         raise ValueError("reproducibility bundle has no Run ID")
     result = bundle["result"]
+    if not isinstance(result, dict):
+        raise ValueError("reproducibility bundle has no saved result to compare")
     summary = {}
     if ic_path is not None:
         series = result.get("ic_series")
@@ -118,6 +128,31 @@ def verify_series_exports(bundle_path: Path, ic_path: Path | None = None,
                          ic_status=row["ic_status"], group_status=row["group_status"])
                     for row in series]
         summary["daily_coverage_rows"] = _verify(daily_coverage_path, DAILY_COVERAGE_FIELDS, expected)
+    if component_ic_path is not None or component_ic_daily_path is not None:
+        composite = result.get("composite")
+        components = composite.get("component_ic") if isinstance(composite, dict) else None
+        if not isinstance(components, list) or not components or any(
+            not isinstance(row, dict) or not isinstance(row.get("factor"), str) or not row["factor"]
+            for row in components
+        ):
+            raise ValueError("reproducibility result has no valid component IC diagnostics")
+        if component_ic_path is not None:
+            expected = [dict(run_id=run_id, factor=row["factor"], ic_mean=row["ic_mean"],
+                             rank_ic_mean=row["rank_ic_mean"], valid_ic_dates=row["valid_ic_dates"],
+                             signal_date_count=row["signal_date_count"], common_coverage=composite["common_coverage"])
+                        for row in components]
+            summary["component_ic_rows"] = _verify(component_ic_path, COMPONENT_IC_FIELDS, expected)
+        if component_ic_daily_path is not None:
+            expected = []
+            for row in components:
+                daily = row.get("daily")
+                if (not isinstance(daily, list) or not daily or type(row.get("signal_date_count")) is not int
+                        or len(daily) != row["signal_date_count"] or any(not isinstance(day, dict) for day in daily)):
+                    raise ValueError(f"{row['factor']}: no complete daily component IC series")
+                expected.extend(dict(run_id=run_id, factor=row["factor"], date=day["date"],
+                                     ic=day["ic"], rank_ic=day["rank_ic"], observations=day["observations"])
+                                for day in daily)
+            summary["component_ic_daily_rows"] = _verify(component_ic_daily_path, COMPONENT_IC_DAILY_FIELDS, expected)
     return summary
 
 
@@ -128,13 +163,17 @@ def main() -> None:
     parser.add_argument("--long-short-csv", type=Path)
     parser.add_argument("--group-nav-csv", type=Path)
     parser.add_argument("--daily-coverage-csv", type=Path)
+    parser.add_argument("--component-ic-csv", type=Path, help="Common-sample IC summary by factor")
+    parser.add_argument("--component-ic-daily-csv", type=Path, help="Common-sample IC by factor and signal date")
     parser.add_argument("--require-v2", action="store_true", help="Reject legacy V1 bundles")
     args = parser.parse_args()
     try:
         print(json.dumps(verify_series_exports(args.reproducibility_json, args.ic_csv,
                                                args.long_short_csv, args.group_nav_csv,
-                                               args.daily_coverage_csv, require_v2=args.require_v2), ensure_ascii=False))
-    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+                                               args.daily_coverage_csv, component_ic_path=args.component_ic_csv,
+                                               component_ic_daily_path=args.component_ic_daily_csv,
+                                               require_v2=args.require_v2), ensure_ascii=False))
+    except (OSError, UnicodeError, json.JSONDecodeError, csv.Error, KeyError, TypeError, ValueError) as exc:
         parser.exit(1, f"series export verification failed: {exc}\n")
 
 

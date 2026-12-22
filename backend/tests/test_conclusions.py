@@ -1,7 +1,9 @@
 import sys
 import math
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -54,6 +56,8 @@ class ConclusionTests(unittest.TestCase):
             self.assertTrue(any("不能用全区间均值掩盖" in item for item in reversal["limitations"]))
 
     def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict("os.environ", DATA_ROOT=root))
         self.engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(self.engine)
 

@@ -83,14 +83,86 @@ class SeriesExportVerificationTests(unittest.TestCase):
         self.assertEqual(verify_series_exports(self.bundle, daily_coverage_path=self.daily_coverage),
                          {"daily_coverage_rows": 2})
 
-    def test_v2_bundle_passes_strict_series_check(self):
-        bundle = json.loads(self.bundle.read_text(encoding="utf-8"))
+    def _write_v2(self, bundle):
         bundle["schema_version"] = 2
         canonical = json.dumps(bundle, ensure_ascii=False, sort_keys=True,
                                separators=(",", ":"), allow_nan=False)
         bundle["bundle_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
         self.bundle.write_text(json.dumps(bundle), encoding="utf-8")
+
+    def test_v2_bundle_passes_strict_series_check(self):
+        self._write_v2(json.loads(self.bundle.read_text(encoding="utf-8")))
         self.assertEqual(verify_series_exports(self.bundle, self.ic, require_v2=True), {"ic_rows": 2})
+
+    def _component_downloads(self):
+        self.result["composite"] = {
+            "common_coverage": 3,
+            "component_ic": [
+                {"factor": "momentum_20d", "ic_mean": -0.123456789, "rank_ic_mean": -0.5,
+                 "valid_ic_dates": 1, "signal_date_count": 1, "daily": [
+                     {"date": "2024-01-02", "ic": -0.123456789, "rank_ic": -0.5, "observations": 3}]},
+                {"factor": "turnover_20d", "ic_mean": None, "rank_ic_mean": None,
+                 "valid_ic_dates": 0, "signal_date_count": 1, "daily": [
+                     {"date": "2024-01-02", "ic": None, "rank_ic": None, "observations": 3}]},
+            ],
+        }
+        self._write_bundle()
+        summary = self.bundle.with_name("component-ic.csv")
+        daily = self.bundle.with_name("component-ic-daily.csv")
+        summary.write_text("\ufeffrun_id,factor,ic_mean,rank_ic_mean,valid_ic_dates,signal_date_count,common_coverage\r\n"
+                           f"{self.run_id},momentum_20d,-0.123456789,-0.5,1,1,3\r\n"
+                           f"{self.run_id},turnover_20d,,,0,1,3\r\n", encoding="utf-8", newline="")
+        daily.write_text("\ufeffrun_id,factor,date,ic,rank_ic,observations\r\n"
+                         f"{self.run_id},momentum_20d,2024-01-02,-0.123456789,-0.5,3\r\n"
+                         f"{self.run_id},turnover_20d,2024-01-02,,,3\r\n", encoding="utf-8", newline="")
+        return summary, daily
+
+    def test_component_downloads_bind_same_v2_run_including_nulls(self):
+        summary, daily = self._component_downloads()
+        self._write_v2(json.loads(self.bundle.read_text(encoding="utf-8")))
+        self.assertEqual(verify_series_exports(self.bundle, component_ic_path=summary,
+                                               component_ic_daily_path=daily, require_v2=True),
+                         {"component_ic_rows": 2, "component_ic_daily_rows": 2})
+
+    def test_component_exports_reject_wrong_identity_counts_and_values(self):
+        summary, daily = self._component_downloads()
+        for path, option, original, replacement, error in (
+            (summary, "component_ic_path", self.run_id, "other", "run_id differs"),
+            (summary, "component_ic_path", "-0.123456789", "-0.1235", "ic_mean differs"),
+            (summary, "component_ic_path", ",1,1,3", ",1,1,4", "common_coverage differs"),
+            (daily, "component_ic_daily_path", "turnover_20d", "momentum_20d", "factor differs"),
+            (daily, "component_ic_daily_path", "2024-01-02", "2024-01-03", "date differs"),
+            (daily, "component_ic_daily_path", ",,,3", ",0,,3", "ic differs"),
+            (daily, "component_ic_daily_path", ",,,3", ",,,2", "observations differs"),
+        ):
+            with self.subTest(error=error):
+                before = path.read_bytes()
+                path.write_bytes(before.replace(original.encode(), replacement.encode(), 1))
+                with self.assertRaisesRegex(ValueError, error):
+                    verify_series_exports(self.bundle, **{option: path})
+                path.write_bytes(before)
+        daily.write_bytes(b"".join(daily.read_bytes().splitlines(keepends=True)[:-1]))
+        with self.assertRaisesRegex(ValueError, "row count differs"):
+            verify_series_exports(self.bundle, component_ic_daily_path=daily)
+
+    def test_legacy_summary_works_but_partial_or_absent_daily_data_cannot_pass(self):
+        summary, daily = self._component_downloads()
+        for row in self.result["composite"]["component_ic"]:
+            del row["daily"]
+            self._write_bundle()
+            self.assertEqual(verify_series_exports(self.bundle, component_ic_path=summary), {"component_ic_rows": 2})
+            with self.assertRaisesRegex(ValueError, "no complete daily component IC"):
+                verify_series_exports(self.bundle, component_ic_daily_path=daily)
+        del self.result["composite"]["component_ic"]
+        self._write_bundle()
+        with self.assertRaisesRegex(ValueError, "no valid component IC"):
+            verify_series_exports(self.bundle, component_ic_path=summary)
+
+    def test_pending_bundle_cannot_verify_a_series(self):
+        self._write_v2({"task": {"id": self.run_id, "status": "pending"}, "result": None,
+                        "result_sha256": None, "report_sha256": None})
+        with self.assertRaisesRegex(ValueError, "no saved result"):
+            verify_series_exports(self.bundle, self.ic, require_v2=True)
 
     def test_daily_coverage_wrong_run_missing_row_status_ratio_and_columns_are_rejected(self):
         original = self.daily_coverage.read_bytes()

@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { prepareAdapterImportBody } from "../src/adapter-upload.ts";
+import { csvQualityIssues, prepareAdapterImportBody } from "../src/adapter-upload.ts";
 
 const digest = "a".repeat(64);
+
+test("CSV failures keep actionable row messages and ignore unrelated HTTP errors", () => {
+  const errors = ["第2行的close必须大于0", 404, " ", null, "第4行成交量无效"];
+  assert.deepEqual(csvQualityIssues({ detail: { quality_report: { errors } } }), [errors[0], errors[4]]);
+  assert.deepEqual(csvQualityIssues({ detail: "上传文件过大" }), []);
+  assert.deepEqual(csvQualityIssues({ detail: { quality_report: { errors: "格式错误" } } }), []);
+});
 
 test("adapted import binds the previewed source digest", () => {
   const body = new FormData();

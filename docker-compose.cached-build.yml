@@ -1,0 +1,38 @@
+# Optional code-only rebuild after a successful regular build. Requires the local
+# FactorLab API/Web images. Reject any dependency changes instead of installing.
+x-cached-backend: &cached-backend
+  context: ./backend
+  network: none
+  dockerfile_inline: |
+    FROM ${FACTORLAB_CACHED_API:-fbl-api:latest} AS api
+    WORKDIR /app
+    COPY pyproject.toml /tmp/current/
+    RUN cmp pyproject.toml /tmp/current/pyproject.toml && rm -rf app alembic
+    COPY app ./app
+    COPY alembic.ini ./
+    COPY alembic ./alembic
+    FROM api AS worker
+    CMD ["celery", "-A", "app.tasks:celery_app", "worker", "--loglevel=INFO", "--concurrency=1"]
+
+services:
+  api:
+    build: !override
+      <<: *cached-backend
+      target: api
+  worker:
+    build: !override
+      <<: *cached-backend
+      target: worker
+  web:
+    build: !override
+      context: ./frontend
+      network: none
+      dockerfile_inline: |
+        FROM ${FACTORLAB_CACHED_WEB:-fbl-web:latest}
+        WORKDIR /app
+        COPY package.json package-lock.json /tmp/current/
+        RUN cmp package.json /tmp/current/package.json && cmp package-lock.json /tmp/current/package-lock.json
+        RUN rm -rf src public tests node_modules/.vite
+        COPY index.html tsconfig.json ./
+        COPY src ./src
+        COPY public ./public

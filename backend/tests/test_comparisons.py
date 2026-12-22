@@ -3,10 +3,12 @@ import csv
 import io
 import json
 import math
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -46,7 +48,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(_export_number(0.125, "ic_positive_ratio", signed=True), "+12.50%")
         self.assertEqual(_export_number(-300, "coverage", signed=True), "-300")
 
-    def test_ic_evidence_uses_minimum_valid_days_without_claiming_significance(self):
+    def test_ic_evidence_uses_common_valid_days_without_claiming_significance(self):
         self.assertEqual(_ic_evidence(1)["level"], "insufficient")
         self.assertEqual(_ic_evidence(19)["level"], "insufficient")
         self.assertEqual(_ic_evidence(20)["level"], "limited")
@@ -55,6 +57,8 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn("不代表显著性", _ic_evidence(60)["note"])
 
     def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict("os.environ", DATA_ROOT=root))
         self.engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(self.engine)
 
@@ -113,7 +117,7 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(strict["min_valid_ic_dates"], min(item["valid_ic_dates"] for item in strict["items"]))
             self.assertEqual(strict["evidence"]["level"], _ic_evidence(strict["min_valid_ic_dates"])["level"])
             self.assertIn("证据提示", comparison_csv(same).decode("utf-8-sig"))
-            self.assertIn("最少有效 IC 日", comparison_html(same))
+            self.assertIn("共同有效 IC 日", comparison_html(same))
             self.assertIn("验证期严格样本IC摘要", comparison_csv(same).decode("utf-8-sig"))
             self.assertIn("验证期严格样本 IC 摘要", comparison_html(same))
 

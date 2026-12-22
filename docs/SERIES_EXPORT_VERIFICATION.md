@@ -1,6 +1,6 @@
-# 每日序列 CSV 离线核对
+# 每日序列与成分 IC 的 CSV 离线核对
 
-从同一个已成功 Run 下载 `reproducibility.json`、每日 IC、多空逐日、各组逐日净值及逐日样本诊断 CSV 中的所需文件。在项目根目录运行：
+在任务中心选择一次已成功的研究，下载该 Run 的 `reproducibility.json` 和所需的 CSV。下例在项目根目录核对每日 IC、多空逐日、各组逐日净值和逐日样本诊断四种文件。
 
 ```bash
 .venv/bin/python tools/verify_series_exports.py /路径/reproducibility.json \
@@ -10,7 +10,23 @@
   --daily-coverage-csv /路径/daily-coverage-xxxxxxxx.csv
 ```
 
-四个 CSV 参数可任意选择，但至少要给一个。退出码 0 会输出各文件核对的行数。工具先检查复现 JSON 的结构版本、重复键和结果 SHA-256，再按原日期与组别顺序逐行核对列名、完整 Run ID、空值与每个原始数值；多空 CSV 同时核对单边成本参数。逐日诊断还核对候选/有效/排除数、原始覆盖率与 IC/分组状态码；旧结果没有 `daily_coverage` 时不能核对该文件，不会臆造空序列。错 Run、缺行、换序、列被改动、非有限数值或结果校验和不符均返回非零。无有效分组日允许只有表头；各组 CSV 按组别展开 `run_id,group,date,nav`，这里的净值为未扣成本的毛净值。
+多因子研究还可以核对成分 IC 汇总和逐日明细。六个 CSV 参数可任意组合，至少提供一个。下例要求复现包为 V2。
+
+```bash
+.venv/bin/python tools/verify_series_exports.py /路径/reproducibility.json \
+  --component-ic-csv /路径/component-ic-xxxxxxxx.csv \
+  --component-ic-daily-csv /路径/component-ic-daily-xxxxxxxx.csv \
+  --require-v2
+```
+
+成功时退出码为 0，并输出每种 CSV 的核对行数。工具先检查复现 JSON 的版本、重复键和结果 SHA-256，再按原顺序逐行核对列名、完整 Run ID、空值与原始数值。错 Run、缺行、换序、改列、非有限数值、摘要校验失败或任务尚无结果时，命令均返回非零。
+
+- 成分 IC 汇总逐因子核对 IC 和 Rank IC 均值、有效 IC 日数、信号日数与共同观测总数。逐日明细按因子和信号日期核对 IC、Rank IC 和当日观测数。无法计算的指标应保留为空单元格，不能填成零。旧 Run 只保存汇总时可以单独核对汇总。只要任一成分缺少逐日数据或条数与信号日数不符，工具就拒绝核对逐日文件。
+- 多空 CSV 同时核对单边成本参数。逐日诊断还核对候选、有效、排除数，原始覆盖率与 IC、分组状态码。旧结果没有 `daily_coverage` 时不能核对该文件。无有效分组日时允许各组净值文件只有表头。各组 CSV 按组别展开 `run_id,group,date,nav`，这里的净值为未扣成本的毛净值。
+
+2026-12-22 用本机留存的[沪深 300 历史 Run](HISTORICAL_COMPONENT_IC_DAILY_QA_2026-10-29.md) `92226b6f` 做了离线复核。通过 Node.js 调用前端实际导出函数生成临时 CSV，再以上述 V2 命令比对，汇总 4 行、逐日明细 968 行均通过。该次离线检查复用已保存结果。
+
+同日又通过隔离 Worker 新建历史任务 `c9ff1e4a`，服务重建后从浏览器下载同一任务的复现包及六份 CSV。使用 `--require-v2` 核对 IC 242 行、多空 242 行、各组净值 1,210 行、样本诊断 242 行、成分汇总 4 行及成分逐日 968 行，合计 2,908 行均一致。另行从观测文件复算 IC 和分组，见[实测记录](changes/2026-12-22-001-course-release-verification.md)。
 
 这是一致性核对，**不是数字签名，也不是独立重算**。旧 V1 复现 JSON 的 `task.id` 未包含在 `result_sha256` 内；新版 V2 增加整包摘要，正常修改身份或数据版本而不改摘要会被拒，但协调重写内容和摘要仍可骗过无密钥校验。新版验收可直接在上述命令末尾追加 `--require-v2`；省略时仍可读旧 V1。应从可信平台分别取得文件，并核对任务页面身份。工具不认证行情来源、数据授权、因子公式、显著性或可成交收益。浏览器下载文件与复现包的真实历史 Run 核对见 [IC/多空记录](SERIES_EXPORT_QA_2026-10-26.md)、[各组净值记录](GROUP_NAV_CSV_BROWSER_QA_2026-10-26.md)及[逐日诊断离线记录](DAILY_COVERAGE_EXPORT_OFFLINE_QA_2026-10-27.md)，严格模式边界见[新核对记录](STRICT_V2_DOWNSTREAM_QA_2026-10-28.md)。
 

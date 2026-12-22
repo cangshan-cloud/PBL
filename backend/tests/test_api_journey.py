@@ -257,6 +257,7 @@ class ApiJourneyTests(unittest.TestCase):
         dataset = imported.json()
         self.assertEqual(dataset["row_count"], 3)
         self.assertNotEqual(dataset["checksum"], source_sha256)
+        self.assertEqual(dataset["quality_report"]["adapter_report"]["source_sha256"], source_sha256)
         self.assertEqual(dataset["quality_report"]["weekend_date_count"], 1)
         self.assertEqual(dataset["quality_report"]["weekend_row_count"], 2)
         self.assertEqual(dataset["quality_report"]["adapter_report"]["validation"], report["validation"])
@@ -449,6 +450,56 @@ class ApiJourneyTests(unittest.TestCase):
         )
         self.assertNotEqual(rejected.headers.get("access-control-allow-origin"), "http://localhost.evil.example:5173")
 
+    def test_admin_history_is_server_assigned_and_first_publication_is_immutable(self):
+        admin = self.auth("admin", "admin12345")
+        viewer = self.auth("viewer", "viewer12345")
+        account = self.client.post("/api/v1/users", headers=admin, json={
+            "username": "publisher", "display_name": "发布管理员", "role": "admin", "password": "publish12345",
+        })
+        self.assertEqual(account.status_code, 201, account.text)
+        publisher = self.auth("publisher", "publish12345")
+        response = self.client.post(
+            "/api/v1/datasets/import", headers=admin,
+            data={"dataset_key": "actor_test", "name": "来源追溯", "created_by": "publisher"},
+            files={"file": ("data.csv", b"trade_date,symbol,close\n2025-01-02,A,10\n", "text/csv")},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        draft = response.json()
+        self.assertEqual(draft["created_by"], "admin")
+        self.assertIsNone(draft["published_by"])
+        url = f"/api/v1/datasets/{draft['id']}"
+        with Session(self.engine, expire_on_commit=False) as session:
+            from app.services.datasets import publish_dataset_version
+            stale = session.get(DatasetVersion, draft["id"])
+            first = self.client.post(url + "/publish", headers=publisher).json()
+            self.assertEqual(first["published_by"], "publisher")
+            # A competing request read the same draft before the first commit.
+            self.assertEqual(publish_dataset_version(session, stale, published_by="admin").published_by_username,
+                             "publisher")
+        self.assertEqual(self.client.post(url + "/publish", headers=admin).json(), first)
+        self.assertEqual(self.client.get(url, headers=admin).json(), first)
+        for headers in (viewer, self.auth("researcher", "research12345")):
+            listed = self.client.get("/api/v1/datasets", headers=headers).json()
+            for item in (next(row for row in listed if row["id"] == draft["id"]),
+                         self.client.get(url, headers=headers).json()):
+                self.assertIsNone(item["created_by"])
+                self.assertIsNone(item["published_by"])
+
+    def test_invalid_csv_is_rejected_at_preview_and_import_before_persistence(self):
+        admin = self.auth("admin", "admin12345")
+        for cell in (b'"10', b'10\x00', b'1' * 150000):
+            files = {"file": ("data.csv", b"trade_date,symbol,close\n2025-01-02,A," + cell, "text/csv")}
+            preview = self.client.post("/api/v1/datasets/adapt/preview", headers=admin, files=files)
+            self.assertEqual(preview.status_code, 422, preview.text)
+            for adapt in ("true", "false"):
+                response = self.client.post("/api/v1/datasets/import", headers=admin, files=files,
+                                            data={"dataset_key": "bad_csv", "name": "不完整文件",
+                                                  "normalize_cn_csv": adapt})
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertFalse(response.json()["detail"]["quality_report"]["valid"])
+        self.assertFalse(any(row["dataset_key"] == "bad_csv" for row in
+                             self.client.get("/api/v1/datasets", headers=admin).json()))
+
     def test_publish_blocks_tampered_or_missing_draft(self):
         admin = self.auth("admin", "admin12345")
         original = b"trade_date,symbol,close\n2025-01-02,000001.SZ,10\n"
@@ -465,7 +516,10 @@ class ApiJourneyTests(unittest.TestCase):
         path.write_bytes(original.replace(b",10\n", b",11\n"))
         publish_url = f"/api/v1/datasets/{dataset_id}/publish"
         self.assertEqual(self.client.post(publish_url, headers=admin).status_code, 409)
-        self.assertEqual(self.client.get(f"/api/v1/datasets/{dataset_id}", headers=admin).json()["status"], "draft")
+        draft = self.client.get(f"/api/v1/datasets/{dataset_id}", headers=admin).json()
+        self.assertEqual(draft["status"], "draft")
+        self.assertIsNone(draft["published_by"])
+        self.assertIsNone(draft["published_at"])
 
         path.unlink()
         self.assertEqual(self.client.post(publish_url, headers=admin).status_code, 410)
@@ -856,6 +910,21 @@ class ApiJourneyTests(unittest.TestCase):
             unavailable = self.client.post(url, headers=researcher)
         self.assertEqual(unavailable.status_code, 400, unavailable.text)
         enqueue.assert_not_called()
+
+    def test_pending_cancel_survives_broker_revoke_failure(self):
+        researcher = self.auth("researcher", "research12345")
+        with patch.dict(os.environ, {"TASK_EXECUTION_MODE": "celery"}), \
+             patch("app.main.execute_research_run_task.apply_async"), \
+             patch("app.main.celery_app.control.revoke", side_effect=OperationalError("private broker info")):
+            created = self.client.post("/api/v1/research/tasks", headers=researcher,
+                                       json={"factor": "momentum_20d", "groups": 5}).json()
+            path = f"/api/v1/research/tasks/{created['id']}"
+            cancelled = self.client.post(path + "/cancel", headers=researcher)
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        self.assertEqual(cancelled.json()["status"], "cancelled")
+        logs = self.client.get(path + "/logs", headers=researcher)
+        self.assertEqual([item["event"] for item in logs.json()], ["queued", "cancelled", "revoke_unconfirmed"])
+        self.assertNotIn("private broker info", logs.text)
 
     def test_pending_task_cancel_permissions_and_retry_http_journey(self):
         researcher = self.auth("researcher", "research12345")

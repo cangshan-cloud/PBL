@@ -1,10 +1,10 @@
 import React from "react";
-import { prepareAdapterImportBody } from "./adapter-upload";
+import { csvQualityIssues, prepareAdapterImportBody } from "./adapter-upload";
 import { adapterCalendarDetails, calendarDatasetAlerts, importedCsvProvenanceNotice, isKnownSyntheticDemo, reportCalendarRiskNotice, reportDatasetByIdentity, selectedWeekendDatasetAlert, weekendDatasetAlerts } from "./dataset-alerts";
 import { downloadDisclosedReport } from "./report-download";
 import { createRoot } from "react-dom/client";
 import { buildResearchConfiguration, longShortGroupLabel, resultForConfiguration, validateResearchConfiguration } from "./research-config";
-import { pollResearchTask } from "./research-task";
+import { latestResearchTask, pollResearchTask } from "./research-task";
 import { resolveCurrentComparison } from "./comparison-request";
 import { loadForCurrentSession, loadForLatestRequest } from "./auth-resource";
 import { comparisonDatasetLabel, comparisonDelta, comparisonSourceLabel } from "./comparison-format";
@@ -30,8 +30,8 @@ type HistoricalAudit = Record<string, { totals: Record<string, number>; daily: {
 type Result = { coverage: number; candidate_coverage?: number; coverage_ratio?: number | null; zero_observation_days?: number; daily_coverage?: { date: string; candidate_symbols?: number; eligible_symbols: number; excluded_symbols?: number; coverage_ratio?: number | null; ic_status: string; group_status: string }[]; time_split?: { validation_start_date: string; embargo_signal_date: string; research: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null }; validation: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null } }; ic_mean: number | null; ic_std: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null; long_short_mean: number | null; long_short_total_return: number | null; long_short_net_total_return: number | null; long_short_turnover: number | null; transaction_cost_bps: number; top_group_turnover: number | null; group_skipped_constant_factor_days?: number; group_skipped_insufficient_sample_days?: number; ic_series: { date: string; ic: number | null; rank_ic: number | null }[]; ic_histogram?: { lower: number; upper: number; count: number }[]; group_nav: { group: number; points: { date: string; nav: number }[] }[]; long_short_series: { date: string; return: number; nav: number; turnover: number; cost: number; net_return: number; net_nav: number }[]; group_returns: { group: number; mean_return: number }[]; composite?: CompositeResult; historical_audit?: HistoricalAudit };
 type Task = { id: string; experiment_id?: string; experiment_name?: string; status: string; progress?: number; result?: Result; error_summary?: string; queued_at?: string; started_at?: string | null; finished_at?: string | null; cancellation_requested_at?: string | null; parameters?: Record<string, unknown>; dataset_version_id?: string; dataset_version?: string; factor_version_id?: string; factor_version?: string; code_version?: string };
 type RunLog = { id: string; level: string; event: string; message: string; created_at: string };
-type QualityReport = { valid?: boolean; dataset_kind?: string; bundle_id?: string; verified_files?: number; member_trading_days?: number; columns?: string[]; missing_counts?: Record<string, number>; missing_adj_factor_by_symbol?: Record<string, number>; completeness?: Record<string, number>; numeric_summary?: Record<string, { count: number; min: number; max: number; mean: number }>; inferred_market_date_count?: number; weekend_date_count?: number; weekend_row_count?: number; announced_closure_calendar_version?: string; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[]; internal_calendar_gap_count?: number; symbols_with_internal_calendar_gaps?: number; adapter_report?: { source_adjustment_flags?: unknown } };
-type Dataset = { id: string; dataset_key: string; name: string; version: string; start_date: string | null; end_date: string | null; row_count: number; symbol_count: number; checksum: string; source_filename: string; status: string; quality_report: QualityReport };
+type QualityReport = { valid?: boolean; dataset_kind?: string; bundle_id?: string; verified_files?: number; member_trading_days?: number; columns?: string[]; missing_counts?: Record<string, number>; missing_adj_factor_by_symbol?: Record<string, number>; completeness?: Record<string, number>; numeric_summary?: Record<string, { count: number; min: number; max: number; mean: number }>; inferred_market_date_count?: number; weekend_date_count?: number; weekend_row_count?: number; announced_closure_calendar_version?: string; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[]; internal_calendar_gap_count?: number; symbols_with_internal_calendar_gaps?: number; adapter_report?: { source_adjustment_flags?: unknown; source_sha256?: string } };
+type Dataset = { id: string; dataset_key: string; name: string; version: string; start_date: string | null; end_date: string | null; row_count: number; symbol_count: number; checksum: string; source_filename: string; status: string; created_at: string; published_at: string | null; created_by?: string | null; published_by?: string | null; quality_report: QualityReport };
 type DatasetPreview = { dataset_id: string; columns: string[]; rows: Record<string, string>[]; preview_count: number; total_rows: number; truncated: boolean };
 type AdapterPreview = { source_sha256: string; report: { source_encoding: string; column_mapping: Record<string, string>; dropped_columns: string[]; converted_rows: number; warnings: string[]; validation: { row_count: number; symbol_count: number; start_date: string; end_date: string; announced_closure_calendar_version?: string; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[] } }; preview: Record<string, string>[] };
 type Report = { run_id: string; experiment_name: string; dataset_version: string; dataset_version_id: string; dataset_checksum_sha256: string; factor_version: string; created_at: string; checksum: string };
@@ -264,8 +264,10 @@ function App() {
   const [datasetPreview, setDatasetPreview] = React.useState<DatasetPreview | null>(null);
   const [adapterPreview, setAdapterPreview] = React.useState<AdapterPreview | null>(null);
   const [adapterPreviewAttempted, setAdapterPreviewAttempted] = React.useState(false);
+  const [uploadIssues, setUploadIssues] = React.useState<string[]>([]);
   const [adapterPreviewInvalidated, setAdapterPreviewInvalidated] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
+  const [researchRunning, setResearchRunning] = React.useState(false);
   const [comparisonLoading, setComparisonLoading] = React.useState(false);
   const researchSession = React.useRef(0);
   const comparisonSession = React.useRef(0);
@@ -290,12 +292,17 @@ function App() {
   const visibleTaskConclusion = taskConclusion?.run_id === selectedTask?.id ? taskConclusion : null;
   const visibleReportHtml = forSelectedId(reportHtml, selectedReport?.run_id);
 
-  const openSelectedReportTask = () => {
-    if (!selectedReport) return;
-    setSelectedTaskId(selectedReport.run_id);
-    setTaskQuery(selectedReport.run_id);
+  const focusTask = (runId: string) => {
+    setSelectedTaskId(runId);
+    setTaskQuery(runId);
     setTaskStatusFilter("all");
+  };
+  const openTask = (runId: string) => {
+    focusTask(runId);
     setView("tasks");
+  };
+  const openSelectedReportTask = () => {
+    if (selectedReport) openTask(selectedReport.run_id);
   };
   const openSelectedTaskReport = () => {
     if (!selectedTask || selectedTask.status !== "success") return;
@@ -340,7 +347,7 @@ function App() {
   };
   const { parameters: researchParameters, key: researchConfigKey } = buildResearchConfiguration(researchInput);
   const researchValidationError = validateResearchConfiguration(researchInput, selected?.start_date, selected?.end_date);
-  const task = resultForConfiguration(rawTask, taskConfigKey, researchConfigKey);
+  const task = resultForConfiguration(latestResearchTask(rawTask, tasks, researchRunning), taskConfigKey, researchConfigKey);
 
   const loadDatasets = React.useCallback(async () => {
     const session = authSession.current;
@@ -491,7 +498,9 @@ function App() {
     if (researchValidationError) { setNotice(researchValidationError); return; }
     const session = ++researchSession.current;
     const isCurrent = () => researchSession.current === session;
-    setLoading(true); setNotice(""); setTask(null); setTaskConfigKey(researchConfigKey);
+    // A long-running study must not lock the task center's cancel and refresh actions.
+    setResearchRunning(true); setNotice(""); setTask(null); setTaskConfigKey(researchConfigKey);
+    let submittedId = "";
     try {
       const endpoint = researchMode === "historical" ? "/research/historical-tasks" : researchMode === "composite" ? "/research/composite-tasks" : "/research/tasks";
       const response = await apiFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(researchParameters) });
@@ -499,6 +508,7 @@ function App() {
       if (!isCurrent()) return;
       const value = payload as Task;
       if (!response.ok) throw new Error(errorMessage(payload, "任务提交失败"));
+      submittedId = value.id;
       setTask(value);
       await pollResearchTask(value, async () => {
         const poll = await apiFetch(`/research/tasks/${value.id}`);
@@ -506,22 +516,42 @@ function App() {
         if (!poll.ok) throw new Error(errorMessage(pollPayload, "任务状态查询失败"));
         return pollPayload as Task;
       }, setTask, isCurrent, () => new Promise(resolve => window.setTimeout(resolve, 500)));
-    } catch (error) { if (isCurrent()) setTask({ id: "local-error", status: "failed", error_summary: String(error) }); }
-    finally { if (isCurrent()) { setLoading(false); loadTasks().catch(() => undefined); loadReports().catch(() => undefined); loadDashboard().catch(() => undefined); } }
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (submittedId) {
+        setNotice(`任务 ${submittedId.slice(0, 8)} 已提交，状态刷新中断。请到任务中心核对进度后再决定是否重新运行。`);
+      } else {
+        setTask({ id: "local-error", status: "failed", error_summary: String(error) });
+      }
+    } finally {
+      if (isCurrent()) {
+        setResearchRunning(false);
+        loadTasks().catch(() => undefined);
+        loadReports().catch(() => undefined);
+        loadDashboard().catch(() => undefined);
+      }
+    }
   }
 
   async function uploadDataset(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setLoading(true); setNotice("");
+    setUploadIssues([]);
     const form = event.currentTarget;
+    const session = authSession.current;
     try {
       const body = prepareAdapterImportBody(new FormData(form), adapterPreview, adapterPreviewInvalidated);
       const response = await apiFetch("/datasets/import", { method: "POST", body });
       const payload = await response.json();
-      if (!response.ok) throw new Error(errorMessage(payload, "数据导入失败"));
+      if (session !== authSession.current) return;
+      if (!response.ok) {
+        const issues = csvQualityIssues(payload);
+        if (issues.length) { setUploadIssues(issues); return; }
+        throw new Error(errorMessage(payload, "数据导入失败"));
+      }
       setNotice(`已导入 ${payload.name}，请检查后发布`); form.reset(); setAdapterPreview(null);
       setAdapterPreviewAttempted(false); setAdapterPreviewInvalidated(false); await loadDatasets();
-    } catch (error) { setNotice(String(error)); }
-    finally { setLoading(false); }
+    } catch (error) { if (session === authSession.current) setNotice(String(error)); }
+    finally { if (session === authSession.current) setLoading(false); }
   }
 
   async function registerHistoricalBundle(event: React.FormEvent<HTMLFormElement>) {
@@ -544,19 +574,26 @@ function App() {
     const file = form?.elements.namedItem("file") as HTMLInputElement | null;
     if (!file?.files?.[0]) { setNotice("请先选择需要适配的 CSV 文件"); return; }
     const selectedFile = file.files[0];
+    const session = authSession.current;
     const body = new FormData(); body.append("file", selectedFile);
-    setAdapterPreviewAttempted(true); setLoading(true); setNotice("");
+    setAdapterPreviewAttempted(true); setLoading(true); setNotice(""); setUploadIssues([]);
+    setAdapterPreview(null);
+    setAdapterPreviewInvalidated(true);
     try {
       const response = await apiFetch("/datasets/adapt/preview", { method: "POST", body });
       const payload = await response.json();
-      if (!response.ok) throw new Error(errorMessage(payload, "字段适配预览失败"));
-      if (file.files?.[0] !== selectedFile) return;
+      if (session !== authSession.current || file.files?.[0] !== selectedFile) return;
+      if (!response.ok) {
+        const issues = csvQualityIssues(payload);
+        if (issues.length) { setUploadIssues(issues); return; }
+        throw new Error(errorMessage(payload, "字段适配预览失败"));
+      }
       setAdapterPreview(payload as AdapterPreview);
       setAdapterPreviewInvalidated(false);
       const normalize = form?.elements.namedItem("normalize_cn_csv") as HTMLInputElement | null;
       if (normalize) normalize.checked = true;
-    } catch (error) { setNotice(String(error)); setAdapterPreview(null); }
-    finally { setLoading(false); }
+    } catch (error) { if (session === authSession.current) setNotice(String(error)); }
+    finally { if (session === authSession.current) setLoading(false); }
   }
 
   async function publishDataset(id: string) {
@@ -613,6 +650,8 @@ function App() {
     setTasks([]);
     latestTaskSnapshot.current = [];
     setSelectedTaskId("");
+    setTaskQuery("");
+    setTaskStatusFilter("all");
     setTaskLogs(null);
     setTaskConclusion(null);
     setComparisonRunIds([]);
@@ -620,13 +659,16 @@ function App() {
     setComparisonLoading(false);
     setReports([]);
     setSelectedReportId("");
+    setReportQuery("");
     setReportHtml(null);
     setDatasetPreview(null);
+    setUploadIssues([]);
     setAdapterPreview(null);
     setAdapterPreviewAttempted(false);
     setAdapterPreviewInvalidated(false);
     setNotice("");
     setLoading(false);
+    setResearchRunning(false);
   }
 
   async function downloadReport() {
@@ -662,16 +704,18 @@ function App() {
 
   async function taskAction(action: "cancel" | "retry") {
     if (!selectedTask) return;
+    const session = authSession.current;
     setLoading(true); setNotice("");
     try {
       const response = await apiFetch(`/research/tasks/${selectedTask.id}/${action}`, { method: "POST" });
       const payload = await response.json();
+      if (session !== authSession.current) return;
       if (!response.ok) throw new Error(errorMessage(payload, action === "cancel" ? "取消失败" : "重试失败"));
+      if (action === "retry") focusTask(payload.id);
       setNotice(action === "cancel" ? "取消请求已提交" : "已创建新的重试任务");
       await loadTasks();
-      if (action === "retry") setSelectedTaskId(payload.id);
-    } catch (error) { setNotice(String(error)); }
-    finally { setLoading(false); }
+    } catch (error) { if (session === authSession.current) setNotice(String(error)); }
+    finally { if (session === authSession.current) setLoading(false); }
   }
 
   function toggleComparisonRun(id: string) {
@@ -762,10 +806,10 @@ function App() {
     <main>{notice && <div className="notice">{notice}</div>}{view === "dashboard" ? <>
       <header><div><p className="eyebrow">PROJECT OVERVIEW · {dashboard?.scope === "personal" ? "PERSONAL" : "GLOBAL"}</p><h1>研究平台运行概览</h1><p>{dashboard?.scope === "personal" ? "展示共享研究资源和你创建的任务与报告。" : "展示平台共享资源及全部研究活动。"}</p></div><button onClick={() => setView("research")} disabled={!canResearch}>{canResearch ? "新建研究" : "只读访问"}</button></header>
       <section className="overview-metrics"><article className="card"><label>已发布数据</label><b>{dashboard?.datasets.published ?? "—"}</b><small>草稿 {dashboard?.datasets.draft ?? 0} · 共 {dashboard?.datasets.total ?? 0} 个版本</small></article><article className="card"><label>内置因子</label><b>{dashboard?.factors.builtin ?? "—"}</b><small>支持等权多因子合成</small></article><article className="card"><label>研究任务</label><b>{dashboard?.tasks.total ?? "—"}</b><small>成功率 {number(dashboard?.tasks.success_rate, true)}</small></article><article className="card"><label>研究报告</label><b>{dashboard?.reports.total ?? "—"}</b><small>成功任务自动归档</small></article></section>
-      <section className="overview-grid"><article className="card status-overview"><div className="section-title"><div><p className="eyebrow">TASK HEALTH</p><h2>任务状态分布</h2></div><button onClick={() => setView("tasks")}>查看全部</button></div>{["success","running","pending","failed","cancelled"].map(status => { const count = dashboard?.tasks.by_status[status] ?? 0; const total = dashboard?.tasks.total || 1; return <div className="status-row" key={status}><span>{statusLabel(status)}</span><div><i className={status} style={{width: `${count / total * 100}%`}} /></div><b>{count}</b></div>; })}</article><article className="card recent-activity"><div className="section-title"><div><p className="eyebrow">RECENT RUNS</p><h2>近期研究活动</h2></div></div>{dashboard?.recent_tasks.map(item => <button key={item.id} onClick={() => { setSelectedTaskId(item.id); setView("tasks"); }}><span className={`status ${item.status}`}>{statusLabel(item.status)}</span><b>{item.experiment_name}</b><small>{formatTime(item.queued_at)}</small></button>)}{!dashboard?.recent_tasks.length && <div className="empty">尚无研究任务，从研究工作台开始第一次运行。</div>}</article></section>
+      <section className="overview-grid"><article className="card status-overview"><div className="section-title"><div><p className="eyebrow">TASK HEALTH</p><h2>任务状态分布</h2></div><button onClick={() => openTask("")}>查看全部</button></div>{["success","running","pending","failed","cancelled"].map(status => { const count = dashboard?.tasks.by_status[status] ?? 0; const total = dashboard?.tasks.total || 1; return <div className="status-row" key={status}><span>{statusLabel(status)}</span><div><i className={status} style={{width: `${count / total * 100}%`}} /></div><b>{count}</b></div>; })}</article><article className="card recent-activity"><div className="section-title"><div><p className="eyebrow">RECENT RUNS</p><h2>近期研究活动</h2></div></div>{dashboard?.recent_tasks.map(item => <button key={item.id} onClick={() => openTask(item.id)}><span className={`status ${item.status}`}>{statusLabel(item.status)}</span><b>{item.experiment_name}</b><small>{formatTime(item.queued_at)}</small></button>)}{!dashboard?.recent_tasks.length && <div className="empty">尚无研究任务，从研究工作台开始第一次运行。</div>}</article></section>
       <section className="card platform-scope"><div><p className="eyebrow">CURRENT SCOPE</p><h2>沪深 A 股 · 日频 · 私有部署</h2></div><span>最新数据：{dashboard?.datasets.latest_name ?? "暂无"}</span><span>研究结果仅用于课程研究，不构成投资建议</span></section>
     </> : view === "research" ? <>
-      <header><div><p className="eyebrow">RESEARCH WORKSPACE</p><h1>把因子想法变成可复现的证据</h1><p>固定数据版本、因子口径与检验参数，一次运行保留完整研究轨迹。</p></div><button onClick={runResearch} disabled={loading || !canResearch || !selected || !!researchValidationError || (researchMode === "single" ? !selectedFactor : researchMode === "composite" ? compositeFactors.length < 2 : false)}>{!canResearch ? "只读模式" : loading ? "正在运行…" : "运行研究"}</button></header>
+      <header><div><p className="eyebrow">RESEARCH WORKSPACE</p><h1>把因子想法变成可复现的证据</h1><p>固定数据版本、因子口径与检验参数，一次运行保留完整研究轨迹。</p></div><button onClick={runResearch} disabled={researchRunning || !canResearch || !selected || !!researchValidationError || (researchMode === "single" ? !selectedFactor : researchMode === "composite" ? compositeFactors.length < 2 : false)}>{!canResearch ? "只读模式" : researchRunning ? "正在运行…" : "运行研究"}</button></header>
       {researchValidationError && <div className="notice" role="alert">当前配置不能提交：{researchValidationError}</div>}
       <div className="workspace-step"><span>01</span><div><h2>配置研究</h2><p>先选研究模式与数据版本，再确认样本、分组和成本。</p></div></div>
       <div className="mode-switch" role="group" aria-label="研究模式"><button type="button" aria-pressed={researchMode === "single"} className={researchMode === "single" ? "active" : ""} onClick={() => setResearchMode("single")}>单因子检验</button><button type="button" aria-pressed={researchMode === "composite"} className={researchMode === "composite" ? "active" : ""} onClick={() => setResearchMode("composite")}>等权多因子</button><button type="button" aria-pressed={researchMode === "historical"} className={researchMode === "historical" ? "active" : ""} onClick={() => setResearchMode("historical")}>2024 沪深300历史研究</button></div>
@@ -781,9 +825,9 @@ function App() {
       {researchMode === "composite" && <section className="factor-picker card"><div><strong>选择成分因子</strong><small>至少2个；先分别进行截面预处理，再取共同样本等权合成。</small></div>{factors.map(item => <label key={item.id}><input type="checkbox" checked={compositeFactors.includes(item.id)} onChange={() => toggleCompositeFactor(item.id)} /><span>{item.name}</span><small>{item.default_lookback ? `${item.default_lookback}日` : "当日"}</small></label>)}</section>}
       <section className="preprocess card"><strong>截面预处理</strong><label><input type="checkbox" checked={winsorize} onChange={event => setWinsorize(event.target.checked)} /> MAD 3倍去极值</label><label><input type="checkbox" checked={standardize} onChange={event => setStandardize(event.target.checked)} /> Z-score标准化</label><label className="cost-input">单边成本 <input type="number" min="0" max="100" step="1" value={transactionCostBps} onChange={event => setTransactionCostBps(Number(event.target.value))} /> bps</label><small>按多空两边实际成员换手扣减固定成本。</small></section></>}
       {rawTask && !task && <div className="notice" role="status">研究配置已改变，工作台已隐藏旧任务的指标与图表。旧结果仍可在任务中心按 Run ID 查看；请重新运行当前配置。</div>}
-      {task?.id && task.id !== "local-error" && <div className="result-provenance" role="status">当前结果绑定 Run <code>{task.id.slice(0, 8)}</code> · 数据版本 {task.dataset_version ?? "处理中"} · {statusLabel(task.status)}</div>}
+      {task?.id && task.id !== "local-error" && <div className="result-provenance" role="status"><span>当前结果绑定 Run <code>{task.id.slice(0, 8)}</code> · 数据版本 {task.dataset_version ?? "处理中"} · {statusLabel(task.status)}</span><button type="button" className="secondary" onClick={() => openTask(task.id)}>查看任务详情</button></div>}
       <section className="metrics"><article className="card"><label>有效观测</label><b>{task?.result?.coverage ?? "—"}</b><small>股票 × 交易日</small></article><article className="card"><label>IC 均值</label><b>{number(task?.result?.ic_mean)}</b><small>Pearson 相关</small></article><article className="card"><label>Rank IC</label><b>{number(task?.result?.rank_ic_mean)}</b><small>Spearman 相关</small></article><article className="card"><label>ICIR</label><b>{number(task?.result?.icir)}</b><small>未年化</small></article><article className="card"><label>IC为正比例</label><b>{number(task?.result?.ic_positive_ratio, true)}</b><small>方向稳定性</small></article><article className="card"><label>毛多空累计收益</label><b>{number(task?.result?.long_short_total_return, true)}</b><small>{longShortGroupLabel(groups)}</small></article><article className="card"><label>成本后多空收益</label><b>{number(task?.result?.long_short_net_total_return, true)}</b><small>单边 {task?.result?.transaction_cost_bps ?? transactionCostBps} bps</small></article><article className="card"><label>多空双边换手</label><b>{number(task?.result?.long_short_turnover, true)}</b><small>包含首次建仓</small></article></section>
-      <section className="card result"><div className="section-title"><div><p className="eyebrow">QUANTILE RETURN</p><h2>分组平均下一日收益</h2></div><span className={`status ${task?.status ?? "idle"}`}>{task?.status === "success" ? "计算完成" : task?.status === "failed" ? "运行失败" : task ? `${task.progress ?? 0}%` : "等待运行"}</span></div>{task?.error_summary && <p className="error">{task.error_summary}</p>}{task?.result?.group_returns.length ? <div className="bars">{task.result.group_returns.map(item => <div className="bar-row" key={item.group}><span>Q{item.group}</span><div><i style={{width: `${Math.min(100, Math.abs(item.mean_return) * 4000 + 8)}%`}} /></div><strong>{number(item.mean_return, true)}</strong></div>)}</div> : <div className="empty">{task?.result ? "本次没有可计算的分组收益；空值不代表零收益。" : "尚无当前配置的分组结果；未计算不代表零收益。"}</div>}</section>
+      <section className="card result"><div className="section-title"><div><p className="eyebrow">QUANTILE RETURN</p><h2>分组平均下一日收益</h2></div><span className={`status ${task?.status ?? "idle"}`}>{task?.status === "success" ? "计算完成" : task?.status === "failed" ? "运行失败" : task?.status === "cancelled" ? "已取消" : task ? `${task.progress ?? 0}%` : "等待运行"}</span></div>{task?.error_summary && <p className="error">{task.error_summary}</p>}{task?.result?.group_returns.length ? <div className="bars">{task.result.group_returns.map(item => <div className="bar-row" key={item.group}><span>Q{item.group}</span><div><i style={{width: `${Math.min(100, Math.abs(item.mean_return) * 4000 + 8)}%`}} /></div><strong>{number(item.mean_return, true)}</strong></div>)}</div> : <div className="empty">{task?.result ? "本次没有可计算的分组收益；空值不代表零收益。" : "尚无当前配置的分组结果；未计算不代表零收益。"}</div>}</section>
       <div className="workspace-step results-step"><span>02</span><div><h2>图表与诊断</h2><p>先看关键指标与分组收益，再结合时间序列和限制解释结果。</p></div></div>
       {(task?.result?.group_skipped_constant_factor_days ?? 0) > 0 && <div className="notice">有 {task!.result!.group_skipped_constant_factor_days} 个交易日全截面因子同值：IC 不可计算，分组与多空收益未生成；图表仅展示其余可分组日期。</div>}
       {(task?.result?.group_skipped_insufficient_sample_days ?? 0) > 0 && <div className="notice">有 {task!.result!.group_skipped_insufficient_sample_days} 个交易日有效证券数少于分组数：未生成分组与多空收益，IC 可计算时仍保留。</div>}
@@ -809,11 +853,22 @@ function App() {
         </section>}
       {datasets.some(item => importedCsvProvenanceNotice(item) !== null) && <div className="notice" role="note">普通 CSV 数据版本的质量检查不认证来源真实性、使用授权或完整交易日历；发布前请核对原始来源和交易所记录。</div>}
       {calendarPreviewDetails && <div className="notice" role="alert">导入前日历核对：{calendarPreviewDetails}</div>}
-      {isAdmin ? <><form className="card upload adapted-upload" onSubmit={uploadDataset}><div><label htmlFor="dataset_key">数据集标识</label><input id="dataset_key" name="dataset_key" required pattern="[a-z][a-z0-9_]{2,49}" placeholder="例如 csi300_daily" /></div><div><label htmlFor="name">显示名称</label><input id="name" name="name" required placeholder="例如 沪深300日行情" /></div><div><label htmlFor="file">CSV文件</label><input id="file" name="file" type="file" accept=".csv,text/csv" required onChange={() => { if (adapterPreviewAttempted) setAdapterPreviewInvalidated(true); setAdapterPreview(null); }} /></div><label className="adapter-toggle"><input name="normalize_cn_csv" type="checkbox" value="true" /> 自动适配常见A股字段</label><button type="button" className="secondary" onClick={previewAdapter} disabled={loading}>适配预览</button><button disabled={loading}>{loading ? "处理中…" : "导入并检查"}</button></form>{adapterPreview && <section className="card adapter-preview"><div className="section-title"><div><p className="eyebrow">CN CSV ADAPTER</p><h2>标准化预览</h2></div><span>{adapterPreview.report.converted_rows} 行 · {adapterPreview.report.source_encoding}</span></div><p>预览原文件 SHA-256：{adapterPreview.source_sha256}</p><div className="mapping-list">{Object.entries(adapterPreview.report.column_mapping).map(([source, target]) => <span key={source}><b>{source}</b> → {target}</span>)}</div>{adapterPreview.report.dropped_columns.length > 0 && <p>未导入字段：{adapterPreview.report.dropped_columns.join("、")}</p>}<div className="preview-scroll"><table><thead><tr>{Object.keys(adapterPreview.preview[0] ?? {}).map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{adapterPreview.preview.map((row, index) => <tr key={index}>{Object.keys(row).map(column => <td key={column}>{row[column]}</td>)}</tr>)}</tbody></table></div><ul>{adapterPreview.report.warnings.map(item => <li key={item}>{item}</li>)}</ul></section>}</> : <div className="notice">当前角色可以查看数据版本，但只有管理员可以导入和发布。</div>}
+      {isAdmin && uploadIssues.length > 0 && <section className="csv-issues" role="alert">
+        <h2>CSV 检查未通过</h2>
+        <p>请修正后重新选择文件。{uploadIssues.length === 20 && "本次仅列出前 20 个问题。"}</p>
+        <ul>{uploadIssues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
+      </section>}
+      {isAdmin ? <><form className="card upload adapted-upload" onSubmit={uploadDataset}><div><label htmlFor="dataset_key">数据集标识</label><input id="dataset_key" name="dataset_key" required pattern="[a-z][a-z0-9_]{2,49}" placeholder="例如 csi300_daily" /></div><div><label htmlFor="name">显示名称</label><input id="name" name="name" required maxLength={200} placeholder="例如 沪深300日行情" /></div><div><label htmlFor="file">CSV文件</label><input id="file" name="file" type="file" accept=".csv,text/csv" required disabled={loading} onChange={() => { setUploadIssues([]); if (adapterPreviewAttempted) setAdapterPreviewInvalidated(true); setAdapterPreview(null); }} /></div><label className="adapter-toggle"><input name="normalize_cn_csv" type="checkbox" value="true" /> 自动适配常见A股字段</label><button type="button" className="secondary" onClick={previewAdapter} disabled={loading}>适配预览</button><button disabled={loading}>{loading ? "处理中…" : "导入并检查"}</button></form>{adapterPreview && <section className="card adapter-preview"><div className="section-title"><div><p className="eyebrow">CN CSV ADAPTER</p><h2>标准化预览</h2></div><span>{adapterPreview.report.converted_rows} 行 · {adapterPreview.report.source_encoding}</span></div><p>预览原文件 SHA-256：{adapterPreview.source_sha256}</p><div className="mapping-list">{Object.entries(adapterPreview.report.column_mapping).map(([source, target]) => <span key={source}><b>{source}</b> → {target}</span>)}</div>{adapterPreview.report.dropped_columns.length > 0 && <p>未导入字段：{adapterPreview.report.dropped_columns.join("、")}</p>}<div className="preview-scroll"><table><thead><tr>{Object.keys(adapterPreview.preview[0] ?? {}).map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{adapterPreview.preview.map((row, index) => <tr key={index}>{Object.keys(row).map(column => <td key={column}>{row[column]}</td>)}</tr>)}</tbody></table></div><ul>{adapterPreview.report.warnings.map(item => <li key={item}>{item}</li>)}</ul></section>}</> : <div className="notice">当前角色可以查看数据版本，但只有管理员可以导入和发布。</div>}
       {isAdmin && <form className="card bundle-registration" onSubmit={registerHistoricalBundle}><div><p className="eyebrow">SEALED HISTORICAL BUNDLE</p><h2>注册本机历史数据包</h2><small>先将私有包放在 DATA_ROOT 同级的 real/bundles 目录；输入包 ID 注册草稿，核对后再发布。</small></div><label htmlFor="bundle-id">包 ID<input id="bundle-id" value={bundleId} onChange={event => setBundleId(event.target.value)} placeholder="hs300_2024_…" pattern="hs300_2024_[0-9a-f]{16}" required /></label><button disabled={loading}>{loading ? "校验中…" : "注册历史包"}</button></form>}
-      <section className="dataset-list">{datasets.map(item => <article className="card dataset" key={item.id}><div className="section-title"><div><p className="eyebrow">{item.dataset_key}</p><h2>{item.name}</h2></div><span className={`status ${item.status === "published" ? "success" : "idle"}`}>{item.status === "published" ? "已发布" : "草稿"}</span></div><div className="dataset-stats"><span><b>{item.row_count}</b> 行</span><span><b>{item.symbol_count}</b> 只证券</span><span><b>{item.start_date ?? "—"}</b> 起始</span><span><b>{item.end_date ?? "—"}</b> 结束</span></div><div className="quality-summary">{isHistoricalDataset(item) ? <><span><b>{item.quality_report.verified_files ?? "—"}</b>已校验文件</span><span><b>{item.quality_report.member_trading_days ?? "—"}</b>历史成员日</span><span><b>整包摘要</b>非逐字段质量检查</span></> : <><span><b>{item.quality_report.columns?.length ?? 3}</b>字段</span><span><b>{Object.values(item.quality_report.missing_counts ?? {}).reduce((sum, value) => sum + value, 0)}</b>缺失单元格</span><span><b>{item.quality_report.valid === false ? "异常" : "通过"}</b>质量检查</span><span><b>{item.quality_report.internal_calendar_gap_count ?? "—"}</b>活跃期缺日</span></>}</div>{!isHistoricalDataset(item) && (item.quality_report.internal_calendar_gap_count ?? 0) > 0 && <p className="notice">推断日历中有 {item.quality_report.symbols_with_internal_calendar_gaps} 只证券在自身首末记录之间合计缺少 {item.quality_report.internal_calendar_gap_count} 个证券日；可能涉及停牌或源数据缺行，非导入错误。</p>}<p className="checksum">SHA-256 · {item.checksum}</p><div className="dataset-actions"><span>{item.source_filename} · 版本 {item.version}</span><div><button className="secondary" onClick={() => toggleDatasetPreview(item.id)} disabled={loading}>{datasetPreview?.dataset_id === item.id ? "收起详情" : isHistoricalDataset(item) ? "查看清单摘要" : "质量与预览"}</button>{isAdmin && item.status === "draft" && <button onClick={() => publishDataset(item.id)} disabled={loading}>确认发布</button>}</div></div>{datasetPreview?.dataset_id === item.id && <div className="dataset-preview">{isHistoricalDataset(item) ? <><h3>封存包清单摘要</h3><p>展示包身份与文件计数，不代表对行情字段完整率的逐项检查。</p></> : <><h3>字段完整率</h3><div className="field-quality">{(item.quality_report.columns ?? datasetPreview.columns).map(column => <span key={column}><b>{column}</b><i>{number(item.quality_report.completeness?.[column] ?? 1, true)}</i><small>缺失 {item.quality_report.missing_counts?.[column] ?? 0}</small></span>)}</div>{Object.keys(item.quality_report.numeric_summary ?? {}).length > 0 && <><h3>数值字段范围</h3><div className="numeric-quality">{Object.entries(item.quality_report.numeric_summary ?? {}).map(([column, stats]) => <span key={column}><b>{column}</b><small>最小 {number(stats.min)}</small><small>均值 {number(stats.mean)}</small><small>最大 {number(stats.max)}</small></span>)}</div></>}</>}<h3>{isHistoricalDataset(item) ? "清单项目" : `前 ${datasetPreview.preview_count} 行预览`}</h3><div className="preview-scroll"><table><thead><tr>{datasetPreview.columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{datasetPreview.rows.map((row, index) => <tr key={index}>{datasetPreview.columns.map(column => <td key={column}>{row[column] || <em>空</em>}</td>)}</tr>)}</tbody></table></div>{datasetPreview.truncated && <small>仅展示前 {datasetPreview.preview_count} 行，共 {datasetPreview.total_rows} 行。</small>}</div>}</article>)}{!datasets.length && <div className="empty card">尚无数据版本。</div>}</section>
+      <section className="dataset-list">{datasets.map(item => <article className="card dataset" key={item.id}><div className="section-title"><div><p className="eyebrow">{item.dataset_key}</p><h2>{item.name}</h2></div><span className={`status ${item.status === "published" ? "success" : "idle"}`}>{item.status === "published" ? "已发布" : "草稿"}</span></div><div className="dataset-stats"><span><b>{item.row_count}</b> 行</span><span><b>{item.symbol_count}</b> 只证券</span><span><b>{item.start_date ?? "—"}</b> 起始</span><span><b>{item.end_date ?? "—"}</b> 结束</span></div><div className="quality-summary">{isHistoricalDataset(item) ? <><span><b>{item.quality_report.verified_files ?? "—"}</b>已校验文件</span><span><b>{item.quality_report.member_trading_days ?? "—"}</b>历史成员日</span><span><b>整包摘要</b>非逐字段质量检查</span></> : <><span><b>{item.quality_report.columns?.length ?? 3}</b>字段</span><span><b>{Object.values(item.quality_report.missing_counts ?? {}).reduce((sum, value) => sum + value, 0)}</b>缺失单元格</span><span><b>{item.quality_report.valid === false ? "异常" : "通过"}</b>质量检查</span><span><b>{item.quality_report.internal_calendar_gap_count ?? "—"}</b>活跃期缺日</span></>}</div>{!isHistoricalDataset(item) && (item.quality_report.internal_calendar_gap_count ?? 0) > 0 && <p className="notice">推断日历中有 {item.quality_report.symbols_with_internal_calendar_gaps} 只证券在自身首末记录之间合计缺少 {item.quality_report.internal_calendar_gap_count} 个证券日；可能涉及停牌或源数据缺行，非导入错误。</p>}<p className="checksum">{isHistoricalDataset(item) ? "清单" : "数据版本"} SHA-256 · {item.checksum}</p>
+        {item.quality_report.adapter_report?.source_sha256 && <p className="checksum">适配前原文件 SHA-256 · {item.quality_report.adapter_report.source_sha256}</p>}
+        {isAdmin && <div className="dataset-history">
+          <span>创建人 <b>{item.created_by ?? (isKnownSyntheticDemo(item) ? "系统预置" : "未记录")}</b> · {formatTime(item.created_at)}</span>
+          {item.status === "published" && <span>首次发布人 <b>{item.published_by ?? (isKnownSyntheticDemo(item) ? "系统预置" : "未记录")}</b> · {formatTime(item.published_at)}</span>}
+        </div>}
+        <div className="dataset-actions"><span>{item.source_filename} · 版本 {item.version}</span><div><button className="secondary" onClick={() => toggleDatasetPreview(item.id)} disabled={loading}>{datasetPreview?.dataset_id === item.id ? "收起详情" : isHistoricalDataset(item) ? "查看清单摘要" : "质量与预览"}</button>{isAdmin && item.status === "draft" && <button onClick={() => publishDataset(item.id)} disabled={loading}>确认发布</button>}</div></div>{datasetPreview?.dataset_id === item.id && <div className="dataset-preview">{isHistoricalDataset(item) ? <><h3>封存包清单摘要</h3><p>展示包身份与文件计数，不代表对行情字段完整率的逐项检查。</p></> : <><h3>字段完整率</h3><div className="field-quality">{(item.quality_report.columns ?? datasetPreview.columns).map(column => <span key={column}><b>{column}</b><i>{number(item.quality_report.completeness?.[column] ?? 1, true)}</i><small>缺失 {item.quality_report.missing_counts?.[column] ?? 0}</small></span>)}</div>{Object.keys(item.quality_report.numeric_summary ?? {}).length > 0 && <><h3>数值字段范围</h3><div className="numeric-quality">{Object.entries(item.quality_report.numeric_summary ?? {}).map(([column, stats]) => <span key={column}><b>{column}</b><small>最小 {number(stats.min)}</small><small>均值 {number(stats.mean)}</small><small>最大 {number(stats.max)}</small></span>)}</div></>}</>}<h3>{isHistoricalDataset(item) ? "清单项目" : `前 ${datasetPreview.preview_count} 行预览`}</h3><div className="preview-scroll"><table><thead><tr>{datasetPreview.columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{datasetPreview.rows.map((row, index) => <tr key={index}>{datasetPreview.columns.map(column => <td key={column}>{row[column] || <em>空</em>}</td>)}</tr>)}</tbody></table></div>{datasetPreview.truncated && <small>仅展示前 {datasetPreview.preview_count} 行，共 {datasetPreview.total_rows} 行。</small>}</div>}</article>)}{!datasets.length && <div className="empty card">尚无数据版本。</div>}</section>
     </> : view === "tasks" ? <>
-      <header><div><p className="eyebrow">RUN REGISTRY</p><h1>每次运行都有状态，也有来路</h1><p>查看任务进度、失败原因、版本绑定与不可变研究结果。运行中每 2 秒刷新，全部结束后每 30 秒刷新。</p></div><button onClick={() => loadTasks()} disabled={loading}>刷新任务</button></header>
+      <header><div><p className="eyebrow">RUN REGISTRY</p><h1>每次运行都有状态，也有来路</h1><p>查看任务进度、失败原因、版本绑定与不可变研究结果。运行中每 2 秒刷新，全部结束后每 30 秒刷新。</p></div><button onClick={() => loadTasks().catch(error => setNotice(String(error)))} disabled={loading}>刷新任务</button></header>
       <section className="card task-filters"><label>检索任务<input type="search" value={taskQuery} onChange={event => setTaskQuery(event.target.value)} placeholder="Run ID 或研究名称" /></label><label>任务状态<select value={taskStatusFilter} onChange={event => setTaskStatusFilter(event.target.value as TaskStatusFilter)}><option value="all">全部状态</option><option value="success">成功</option><option value="running">运行中</option><option value="pending">等待中</option><option value="failed">失败</option><option value="cancelled">已取消</option></select></label><span aria-live="polite">显示 {visibleTasks.length}/{tasks.length} 项任务</span></section>
       <section className="task-layout">
         <div className="card task-list">{visibleTasks.map(item => <button key={item.id} className={selectedTask?.id === item.id ? "selected" : ""} onClick={() => setSelectedTaskId(item.id)}><span className={`status ${item.status}`}>{statusLabel(item.status)}</span><strong>{item.experiment_name ?? "研究任务"}</strong><small>{formatTime(item.queued_at)}</small><i><b style={{width: `${item.progress ?? 0}%`}} /></i></button>)}{!tasks.length ? <div className="empty">尚无研究任务。</div> : !visibleTasks.length && <div className="empty">没有符合检索和状态条件的任务。</div>}</div>
@@ -837,9 +892,9 @@ function App() {
       {comparison && <div className="notice">共同日期摘要只对齐有效 IC 日期；下方严格样本摘要进一步对齐证券×日期，并在交集截面重算 IC。两者均不重算多空收益或换手；原始指标及排名仍采用各任务全区间。</div>}
       {comparison && <section className="card comparison-table"><h2>共同日期 IC 摘要</h2><p>共同有效 IC 日 {comparison.common_ic_date_count} 天；Rank IC 空值另行排除。</p><div className="preview-scroll"><table><thead><tr><th>指标</th>{comparison.items.map(item => <th key={item.run_id}>{item.experiment_name}</th>)}</tr></thead><tbody>{([ ["ic_mean", "IC 均值", false], ["rank_ic_mean", "Rank IC", false], ["icir", "ICIR", false], ["ic_positive_ratio", "IC 为正", true] ] as const).map(([key, label, percent]) => <tr key={key}><th>{label}</th>{comparison.items.map(item => <td key={item.run_id}>{number(item.common_date_ic[key], percent)}</td>)}</tr>)}<tr><th>Rank IC 有效日</th>{comparison.items.map(item => <td key={item.run_id}>{item.common_date_ic.rank_ic_valid_dates}</td>)}</tr></tbody></table></div></section>}
       {comparison && <section className="card comparison-table"><h2>严格样本 IC 摘要</h2>{comparison.matched_sample.available ? <><p>共同证券×日期观测 {comparison.matched_sample.observation_count} 条，覆盖 {comparison.matched_sample.date_count} 天；次日收益标签差异 {comparison.matched_sample.label_mismatch_count} 条。每个任务按原预处理口径在交集截面重算 IC；不重算多空与交易收益。</p><div className="preview-scroll"><table><thead><tr><th>指标</th>{comparison.items.map(item => <th key={item.run_id}>{item.experiment_name}</th>)}</tr></thead><tbody>{([ ["ic_mean", "IC 均值", false], ["rank_ic_mean", "Rank IC", false], ["icir", "ICIR", false], ["ic_positive_ratio", "IC 为正", true] ] as const).map(([key, label, percent]) => <tr key={key}><th>{label}</th>{comparison.items.map(item => <td key={item.run_id}>{number(comparison.matched_sample.items?.find(value => value.run_id === item.run_id)?.[key], percent)}</td>)}</tr>)}<tr><th>有效 IC 日</th>{comparison.items.map(item => <td key={item.run_id}>{comparison.matched_sample.items?.find(value => value.run_id === item.run_id)?.valid_ic_dates ?? "—"}</td>)}</tr></tbody></table></div></> : <p>{comparison.matched_sample.reason}</p>}</section>}
-      {comparison?.matched_sample.available && <p className="comparison-evidence-note">全区间严格样本：最少有效 IC 日 {comparison.matched_sample.min_valid_ic_dates}；{comparison.matched_sample.evidence?.note}</p>}
+      {comparison?.matched_sample.available && <p className="comparison-evidence-note">全区间严格样本：共同有效 IC 日 {comparison.matched_sample.min_valid_ic_dates}；{comparison.matched_sample.evidence?.note}</p>}
       {comparison && <section className="card comparison-table"><h2>验证期严格样本 IC 摘要</h2>{comparison.matched_validation_sample.available ? <><p>切分日 {comparison.matched_validation_sample.validation_start_date}；验证期共同证券×日期观测 {comparison.matched_validation_sample.observation_count} 条，覆盖 {comparison.matched_validation_sample.date_count} 天；次日收益标签差异 {comparison.matched_validation_sample.label_mismatch_count} 条。各任务在共同样本上按原预处理口径重算 IC，不重算交易收益。</p><div className="preview-scroll"><table><thead><tr><th>指标</th>{comparison.items.map(item => <th key={item.run_id}>{item.experiment_name}</th>)}</tr></thead><tbody>{([ ["ic_mean", "IC 均值", false], ["rank_ic_mean", "Rank IC", false], ["icir", "ICIR", false], ["ic_positive_ratio", "IC 为正", true] ] as const).map(([key, label, percent]) => <tr key={key}><th>{label}</th>{comparison.items.map(item => <td key={item.run_id}>{number(comparison.matched_validation_sample.items?.find(value => value.run_id === item.run_id)?.[key], percent)}</td>)}</tr>)}<tr><th>有效 IC 日</th>{comparison.items.map(item => <td key={item.run_id}>{comparison.matched_validation_sample.items?.find(value => value.run_id === item.run_id)?.valid_ic_dates ?? "—"}</td>)}</tr></tbody></table></div></> : <p>{comparison.matched_validation_sample.reason}</p>}</section>}
-      {comparison?.matched_validation_sample.available && <p className="comparison-evidence-note">验证期严格样本：最少有效 IC 日 {comparison.matched_validation_sample.min_valid_ic_dates}；{comparison.matched_validation_sample.evidence?.note}</p>}
+      {comparison?.matched_validation_sample.available && <p className="comparison-evidence-note">验证期严格样本：共同有效 IC 日 {comparison.matched_validation_sample.min_valid_ic_dates}；{comparison.matched_validation_sample.evidence?.note}</p>}
       {comparison && <section className="card comparison-table"><h2>共同样本保留率与产物核对</h2><p>保留率＝所有任务共有的证券×日期观测 ÷ 各任务原观测。原观测与逐股产物条数应一致；不一致会在上方提示。保留率仅披露交集缩小幅度，不设新的合格阈值。</p><div className="preview-scroll"><table><thead><tr><th>任务</th><th>全区间原观测</th><th>产物观测</th><th>全区间保留率</th><th>验证期原观测</th><th>验证期产物观测</th><th>验证期保留率</th></tr></thead><tbody>{comparison.items.map(item => { const full = comparison.matched_sample.items?.find(value => value.run_id === item.run_id); const validation = comparison.matched_validation_sample.items?.find(value => value.run_id === item.run_id); return <tr key={item.run_id}><th>{item.experiment_name}</th><td>{full?.source_observation_count ?? "—"}</td><td>{item.observation_artifact_count ?? "—"}</td><td>{number(full?.retention_ratio, true)}</td><td>{validation?.source_observation_count ?? "—"}</td><td>{item.validation_artifact_count ?? "—"}</td><td>{number(validation?.retention_ratio, true)}</td></tr>; })}</tbody></table></div></section>}
       {comparison && <section className="card comparison-table" style={{marginTop: 16}}><h2>实际研究口径</h2><p className="comparison-scroll-hint">表格可左右滚动，查看完整数据身份与研究口径。</p><div className="preview-scroll"><table><thead><tr><th>任务</th><th>数据版本</th><th>IC日期范围</th><th>证券筛选</th><th>价格口径</th><th>预处理</th><th>代码版本</th></tr></thead><tbody>{comparison.items.map(item => <tr key={item.run_id}><td>{item.experiment_name}<small>{item.run_id.slice(0, 8)}</small></td><td>{item.dataset_version}<small className="comparison-dataset-id">{item.dataset_version_id}</small><small className="comparison-dataset-id">SHA-256 {item.dataset_checksum_sha256}</small></td><td>{item.ic_start_date ?? "—"} 至 {item.ic_end_date ?? "—"}<small>{item.ic_date_count} 个有效截面</small></td><td>{item.sample_symbols.length ? item.sample_symbols.join(", ") : "数据集全部证券"}</td><td>{item.price_basis === "factor_adjusted" ? "close × adj_factor" : "导入的 close"}</td><td>{item.preprocessing.winsorize ? `MAD ${item.preprocessing.mad_scale}倍` : "不去极值"}<small>{item.preprocessing.standardize ? "Z-score标准化" : "不标准化"}</small></td><td>{item.code_version}</td></tr>)}</tbody></table></div></section>}
       {comparison && <section className="card comparison-table" style={{marginTop: 16}}><h2>数据来源性质</h2><p>来源类别只说明进入平台的方式，不证明市场数据真实性、使用许可或披露时点。</p>{comparison.items.map(item => <p key={item.run_id}>{item.experiment_name} · {comparisonSourceLabel(item.dataset_source_kind)}{item.dataset_source_kind === "bundled_demo" ? "；结果仅用于功能验收" : ""}</p>)}</section>}

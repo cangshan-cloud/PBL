@@ -144,6 +144,8 @@ class DatasetVersionResponse(BaseModel):
     status: str
     created_at: datetime
     published_at: datetime | None
+    created_by: str | None = None
+    published_by: str | None = None
 
 
 class HistoricalBundleRegistrationRequest(BaseModel):

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -22,6 +23,8 @@ from tools.verify_reproducibility_export import verify_export
 
 class ReproducibilityTests(unittest.TestCase):
     def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict("os.environ", DATA_ROOT=root))
         self.engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(self.engine)
 

@@ -5,6 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -44,6 +45,7 @@ class TestDatabaseTargetGuard(unittest.TestCase):
 class PersistenceTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
+        self.enterContext(patch.dict(os.environ, DATA_ROOT=self.temp_dir.name))
         database_url = os.getenv("FACTORLAB_TEST_DATABASE_URL")
         if database_url:
             try:
@@ -231,6 +233,39 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(requested.status, RunStatus.RUNNING)
             self.assertIsNotNone(requested.cancellation_requested_at)
             self.assertEqual(list_run_logs(session, run.id)[-1].event, "cancellation_requested")
+
+    def test_cancellation_during_report_generation_cannot_publish_results(self):
+        from app.services.reports import create_report_artifact, get_report
+
+        def cancel_after_render(run, result, data_root):
+            report = create_report_artifact(run, result, data_root)
+            with Session(self.engine) as second:
+                pending = get_run(second, run.id)
+                self.assertEqual(pending.progress, 85)
+                self.assertIsNone(get_report(second, run.id))
+                request_cancellation(second, pending, "测试用户")
+            return report
+
+        with Session(self.engine, expire_on_commit=False) as session:
+            run = create_research_run(session, {"factor": "momentum_20d", "groups": 5})
+            with patch("app.services.reports.create_report_artifact", side_effect=cancel_after_render):
+                completed = execute_research_run(session, run.id)
+            self.assertEqual(completed.status, RunStatus.CANCELLED)
+            self.assertEqual(completed.artifacts, [])
+            self.assertEqual([item.event for item in list_run_logs(session, run.id)][-2:],
+                             ["cancellation_requested", "cancelled"])
+            self.assertEqual(list((Path(self.temp_dir.name) / "artifacts").iterdir()), [])
+
+    def test_report_write_failure_leaves_no_visible_result_or_partial_file(self):
+        with Session(self.engine, expire_on_commit=False) as session:
+            run = create_research_run(session, {"factor": "momentum_20d", "groups": 5})
+            with patch("app.services.reports.create_report_artifact", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    execute_research_run(session, run.id)
+            restored = get_run(session, run.id)
+            self.assertEqual(restored.status, RunStatus.FAILED)
+            self.assertEqual(restored.artifacts, [])
+            self.assertEqual(list((Path(self.temp_dir.name) / "artifacts").iterdir()), [])
 
     def test_successful_run_records_execution_stages(self):
         with Session(self.engine, expire_on_commit=False) as session:

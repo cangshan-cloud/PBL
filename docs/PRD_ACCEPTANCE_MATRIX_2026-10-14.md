@@ -1,6 +1,25 @@
-# PRD—实现—测试证据对照表（初建 2026-10-14；更新 2026-10-21）
+# 量化投资多因子研发平台 · PRD 验收对照表
 
-本表供队长控制范围和课程汇报使用。逐项对照 [`PRD.md`](PRD.md) V1.0，区分“代码存在”“本机验证”“目标环境验收”。按队长 2026-10-16 约定，开发者每轮代执行并更新 A/B/C/D 四责任包材料，无须成员个人签收；必须如实写明执行者，测试或脚本通过也不等于研究结论有效。最近一次本机自动化记录为后端 261 项、前端 50 项（均为 2026-10-23）通过；新数据连续 Mac 浏览器证据见 [隔离栈记录](MAC_ISOLATED_BROWSER_JOURNEY_2026-10-21.md)。Windows 部署目前不在本轮执行范围。下方 10 月 14—17 日运行记录保留为历史证据，不冒充最新运行结果。
+## 截至 2026-12-22 的开发进度
+
+**Mac 课程版核心流程已通过本机验收。** 从 CSV 导入、版本发布、因子研究、异步执行、结果比较到报告交付均有测试证据。选择 2024 年沪深 300 历史研究时，需另备封存的私有数据包。主站使用原有数据库，新增测试任务全部放在隔离环境。
+
+| 模块 | 最近实测 | 仍需注意 |
+| --- | --- | --- |
+| A · 平台与任务 | OrbStack 五服务健康，三种角色可登录。主库升级前后均有 3 个数据版本、27 个成功任务和 27 份报告。浏览器取消后无产物，重试生成的新任务成功 | 镜像源返回 403，本机复用了已有依赖。未验证空机器安装 |
+| B · 数据与质量 | 中文 CSV 可定位第 2、3 行错误。修正后 138 行成功发布并完成研究。管理员能查原文件摘要、版本摘要和操作人 | 旧记录不追填账号。第三方再分发授权和全市场日历仍需单独核实 |
+| C · 因子与检验 | 10 股真实样本独立复算 96 日动量 IC。2024 年沪深 300 四因子研究覆盖 242 日、72,366 条观测，IC 与 Rank IC 的最大绝对差约 1.11×10⁻¹⁶，五组收益和扣费多空复算一致 | 实验比较按共同有效 IC 日统计。检验结果不构成可成交收益或投资建议 |
+| D · 工作台与交付 | 浏览器下载六份 CSV，2,908 行与同一任务的 V2 复现包一致。HTML 与交付接口返回的字节一致 | 本轮由 Codex 代执行，队长的独立产品试用待补 |
+
+后端 343 项、前端 92 项测试、前端生产构建及手算样例通过。300 股 × 756 个交易日的合成单因子任务用时 3.966 秒。主站六类 HTTP 查询最高 85.7 毫秒。测试环境与计时边界见[本轮变更和实测证据](changes/2026-12-22-001-course-release-verification.md)，个人模块范围见[四人功能分工](TEAM_MODULE_DIVISION_2026-11-20.md)。
+
+**升级与存量核对。** 升级前备份已在断网临时 PostgreSQL 还原。主站 27 份报告的文件摘要全部一致，其中 26 个任务未登记逐股观测，无法直接重算严格同样本指标。复查方法见[部署说明](ORBSTACK_DEPLOYMENT.md)。
+
+**完整 PRD 仍有缺口。** [PRD V1.0](PRD.md) 中的 Parquet/DuckDB、行业与市值中性化、通用行业历史与财务公告时点数据链路、服务端 PDF 尚未交付。PDF 可通过浏览器打印获得。按队长要求，本轮暂缓 Windows 部署和正式演示。以上判断仅覆盖已实测的 Mac 课程范围。
+
+## 10 月验收沿革
+
+以下条目保留各次检查的原始范围，当前状态以上方汇总和下方矩阵为准。更早的跨页面连续验证见[隔离栈记录](MAC_ISOLATED_BROWSER_JOURNEY_2026-10-21.md)。
 
 2026-10-22 补充：Web 镜像使用锁文件安装后，隔离五服务已成功构建启动，Web 入口与 API 的 HTTP 检查通过，见 [构建记录](changes/2026-10-22-008-web-lockfile-image-build.md)。本轮未重做容器化浏览器互动；前次价格口径页面实点仍是本机 Vite 连接隔离 API，不应混称为 Web 容器页面验收。
 
@@ -45,22 +64,22 @@
 | §4、§5.2、§7：Parquet 导入及 DuckDB/Parquet 大数据存储 | 未实现 | 当前入口为 CSV；PostgreSQL 存元数据，历史包为封存 CSV；[`PROJECT_STATUS_2026-10-12.md`](PROJECT_STATUS_2026-10-12.md) 已列为缺口 | 属 PRD 与当前实现的显式偏差；在课程评分要求确认前不扩大范围，最终需修订 PRD 或实现并实测 |
 | §5.2：证券主表、日历、复权、行业历史、基准行情与财务披露时点 | 部分 | CSV 字段和价格口径见 [`DATASET_FORMAT.md`](DATASET_FORMAT.md)、[`PRICE_BASIS.md`](PRICE_BASIS.md)；适配来源 `adjustflag` 在新报告/交付副本披露但不作乘数，见 [`CN_DATA_ADAPTER.md`](CN_DATA_ADAPTER.md)；历史包含日历、成员、行情、交易/ST 状态 | 来源状态仍须与原数据核对；行业历史、完整基准和财务公告时点未形成通用数据链路；不得宣称财务无前视偏差 |
 | §5.3：六个版本化内置因子 | 已验（Mac），真实样本有限制 | `backend/app/domain/factors.py::FACTOR_REGISTRY`、`backend/app/services/catalog.py`；`backend/tests/test_factors.py` | 演示 CSV 可覆盖六因子；真实 BaoStock 样本不含总市值，2024 历史包仅跑四个价格/换手率因子；C 需明确解释差异 |
-| §5.4：样本／日期选择、MAD 去极值、Z-score、异步任务 | 已验（Mac） | `backend/app/services/runs.py`、`backend/app/tasks.py`、`backend/app/domain/research.py`；`backend/tests/test_research.py`、`test_api_journey.py`；[隔离浏览器同一新版本 Worker 任务与日志](MAC_ISOLATED_BROWSER_JOURNEY_2026-10-21.md)；[已复权来源提交前防重复调整](changes/2026-10-22-005-early-double-adjustment-guard.md)及[研究页浏览器实点](MAC_PRICE_BASIS_BROWSER_QA_2026-10-22.md) | 复权口径页面实点采用本机 Vite，非 Web 容器；未提交新任务；队长本人产品实测仍待补；普通 CSV 仍无独立交易所日历 |
+| §5.4：样本／日期选择、MAD 去极值、Z-score、异步任务 | 已验（Mac） | `backend/app/services/runs.py`、`backend/app/tasks.py`、`backend/app/domain/research.py`；`backend/tests/test_research.py`、`test_api_journey.py`；[隔离浏览器同一新版本 Worker 任务与日志](MAC_ISOLATED_BROWSER_JOURNEY_2026-10-21.md)；[已复权来源提交前防重复调整](changes/2026-10-22-005-early-double-adjustment-guard.md)及[研究页浏览器实点](MAC_PRICE_BASIS_BROWSER_QA_2026-10-22.md) | [容器页面复权检查](MAC_CONTAINER_PRICE_BASIS_BROWSER_QA_2026-10-22.md)及[子集任务与报告](MAC_SYMBOL_ADJ_GAP_BROWSER_RUN_2026-10-23.md)已补验。普通 CSV 仍无完整交易所日历 |
 | §5.4：行业与市值中性化 | 未实现 | [`SINGLE_FACTOR_ANALYSIS.md`](SINGLE_FACTOR_ANALYSIS.md) 记录边界 | 保持为缺口；若导师明确要求，先取得行业/市值时点数据及黄金结果，再评估实现量 |
-| §5.4：进度、日志、取消、失败重试 | 已验（Mac） | `backend/app/main.py` 任务路由、`backend/app/services/runs.py`；`backend/tests/test_persistence.py`、`test_api_journey.py`；[`TASK_EXECUTION.md`](TASK_EXECUTION.md) | D 用失败/取消样例记录界面验收证据 |
+| §5.4：进度、日志、取消、失败重试 | 已验（Mac） | [阶段与取消语义](TASK_EXECUTION.md)及[运行中取消和重试实测](changes/2026-12-22-001-course-release-verification.md)，另有报告生成期间取消及写盘失败的回归测试 | 计算步骤间响应取消，无法立即中断单次同步运算 |
 | §5.5：IC、Rank IC、ICIR、分组／多空净值、换手率、成本口径 | 已验（Mac），非实盘回测 | `backend/app/domain/research.py`；`backend/tests/test_research.py`；[`GOLDEN_RESEARCH_VERIFICATION.md`](GOLDEN_RESEARCH_VERIFICATION.md)；[严格同样本 IC 手算黄金样本](MATCHED_COMPARISON_GOLDEN.md)；[`SINGLE_FACTOR_ANALYSIS.md`](SINGLE_FACTOR_ANALYSIS.md)；[10 月 15 日逐日均值](changes/2026-10-15-010-group-daily-mean-correction.md)、[并列值分组](changes/2026-10-15-011-deterministic-factor-ties.md)、[输入校验](changes/2026-10-15-012-research-observation-validation.md) | C 责任包继续保留独立黄金算式和差异证据；不得把统计检验等同于可成交收益；旧报告不自动按新口径重算 |
-| §5.5、P1：历史沪深 300 成分与停牌/ST 可交易性 | 已验（Mac 私有包），来源边界未消除 | `backend/app/domain/historical_research.py`、`backend/app/services/historical_bundle.py`；[`HS300_BUNDLE.md`](HS300_BUNDLE.md)、[`INDEPENDENT_HS300_SPOTCHECK.md`](INDEPENDENT_HS300_SPOTCHECK.md)；[加载时字节复验](changes/2026-10-15-017-historical-load-snapshot.md) | 封存包需另行取得；成分生效时点、ST 源状态未全量独立核验；C/B 分别签收公式与来源证据 |
+| §5.5、P1：历史沪深 300 成分与停牌/ST 可交易性 | 已验（Mac 私有包），来源边界未消除 | `backend/app/domain/historical_research.py`、`backend/app/services/historical_bundle.py`；[`HS300_BUNDLE.md`](HS300_BUNDLE.md)、[`INDEPENDENT_HS300_SPOTCHECK.md`](INDEPENDENT_HS300_SPOTCHECK.md)；[加载时字节复验](changes/2026-10-15-017-historical-load-snapshot.md) | 封存包需另行取得；成分生效时点、ST 源状态未全量独立核验；公式复算与来源核实分别记录在 C、B 模块 |
 | P1：等权多因子及相关矩阵 | 已验（Mac） | `backend/app/domain/composite.py`、`backend/tests/test_composite.py`；[`MULTI_FACTOR_ANALYSIS.md`](MULTI_FACTOR_ANALYSIS.md)；[权重边界校验](changes/2026-10-15-014-composite-weight-validation.md) | IC 加权未实现；按已确认的课程范围保留等权，不把相关性解释为因果或独立增益 |
 | §5.6：结构化结果、图表和独立 HTML 报告 | 已验（Mac，合成及私有历史包） | `backend/app/services/reports.py`、`backend/app/services/reproducibility.py`、`frontend/src/main.tsx`；`backend/tests/test_reports.py`、`test_reproducibility.py`；[新版本→Run→报告→浏览器文件字节核对](MAC_ISOLATED_BROWSER_JOURNEY_2026-10-21.md)；[私有历史包工作台、分页、报告预览与下载实点](HISTORICAL_BROWSER_PAGE_QA_2026-10-25.md) | 私有包历史浏览器闭环已验，但真实行情来源授权、独立公式和队长本人产品实测不由此证明 |
-| §5.6、P1：PDF 导出 | 部分 | 浏览器可打印 HTML 为 PDF；[`README.md`](../README.md) 报告中心说明 | 无服务端 PDF 文件生成接口；答辩时如称“支持 PDF”，须限定为浏览器打印并实测 |
+| §5.6、P1：PDF 导出 | 部分 | [合成报告浏览器打印六页检查](REPORT_PRINT_QA_2026-10-27.md)通过，打印版说明逐日明细获取方式 | 无服务端 PDF 生成接口 |
 | §9.4：任务复现信息、文件和结果摘要 | 已验（Mac），跨机有条件 | `backend/app/services/reproducibility.py`；`backend/tests/test_reproducibility.py`；普通任务离线摘要核对见 [`REPRODUCIBILITY_EXPORT_CHECK.md`](REPRODUCIBILITY_EXPORT_CHECK.md)，历史四文件核对与当前源码只读复算见 [`HS300_BUNDLE.md`](HS300_BUNDLE.md)；[当前私有包 Celery→HTTP→复算](HISTORICAL_ASYNC_ACCEPTANCE_2026-10-25.md) | 复现包不包含原始私有行情及代码副本；2026-10-14 旧历史导出不符合当前口径且保留原样；新正例只在隔离栈，不是主栈；跨机复算须另备相同数据和代码 |
 | §8：Web/API/Worker/PostgreSQL/Redis 私域 Compose 部署 | 已验（Mac OrbStack） | `docker-compose.yml`、`docker-compose.browser-qa.yml`、`docker-compose.historical-qa.yml`、[`ORBSTACK_DEPLOYMENT.md`](ORBSTACK_DEPLOYMENT.md)；[隔离栈新数据连续验收](MAC_ISOLATED_BROWSER_JOURNEY_2026-10-21.md)及[私有历史包五服务浏览器验收](HISTORICAL_BROWSER_PAGE_QA_2026-10-25.md) | Windows/WSL2 离线部署未验；当前只开放本机端口，不能宣称公网或多人生产级安全 |
-| §2.3：300 股 × 3 年单因子完整检验 ≤60 秒 | 已验（单次 Mac 基准），目标环境未验 | [`PERFORMANCE_ACCEPTANCE.md`](PERFORMANCE_ACCEPTANCE.md) 记录完整 Run 1.614 秒、220,500 有效观察 | 需在最终推荐环境重复测量并记录硬件、版本；单次结果非通用性能保证 |
-| §2.3：普通页面查询 ≤2 秒 | 部分（Mac HTTP + 浏览器抽样） | [`PAGE_QUERY_PERFORMANCE.md`](PAGE_QUERY_PERFORMANCE.md)：HTTP 六类入口最大 86.4 ms；三次已登录浏览器刷新 FCP 为 88/36/44 ms，五类切页各一次最大 150.7 ms | 浏览器切页仅单次样本，未覆盖真正冷启动、完整绘制、并发和 Windows；正式彩排及最终环境需重测 |
+| §2.3：300 股 × 3 年单因子完整检验 ≤60 秒 | 已验（Mac 单机） | [12 月合成基准](changes/2026-12-22-001-course-release-verification.md) 3.966 秒，220,500 条有效观测。另见[10 月基准](PERFORMANCE_ACCEPTANCE.md) | 本机 SQLite 计时不含导入、排队和并发压力 |
+| §2.3：普通页面查询 ≤2 秒 | 部分（Mac HTTP 实测与浏览器抽样） | [12 月主站六类 HTTP 查询](changes/2026-12-22-001-course-release-verification.md) 最慢 85.7 ms。[10 月浏览器抽样](PAGE_QUERY_PERFORMANCE.md)五类切页各一次最大 150.7 ms | 接口计时不含页面绘制，尚未覆盖冷启动和并发 |
 | §2.2、§12：10 分钟离线演示与四人独立责任包 | 部分 | [`DEMO_REHEARSAL.md`](DEMO_REHEARSAL.md) 有剧本与只读预检；[`FINAL_REHEARSAL_CHECKLIST.md`](FINAL_REHEARSAL_CHECKLIST.md) 为待执行清单；[`TEAM_PLAN.md`](TEAM_PLAN.md) 有四包划分；五服务浏览器异步闭环和四包代执行见 [`FULL_STACK_BROWSER_ACCEPTANCE_2026-10-16.md`](FULL_STACK_BROWSER_ACCEPTANCE_2026-10-16.md) | 当前用户要求暂不做演示；正式连续口头计时和队长产品实测保留为课程最终项，代执行材料不可表述为成员个人贡献 |
 | §5.7：Ollama 摘要；P2 表达式编辑器 | 未实现，非首期放行项 | [`PRD.md`](PRD.md) 已列 P2 | P0 缺口和验收证据收齐前不启动 |
 
-## 当前放行判断（2026-10-21）
+## 历史放行判断（2026-10-21）
 
 - **可用于 Mac 课程软件功能证据**：登录与权限、CSV 版本化、六因子目录、异步研究、结构化结果、已有报告预览/披露版下载、单份浏览器文件与 API 字节一致性、隔离黄金样例和私有样本有限复核。各证据见上表与变更索引，不推断投资有效性。
 - **仍为 PRD 显式偏差**：Parquet/DuckDB、行业/市值中性化、通用行业历史/基准/财务公告时点链路、服务端 PDF。不得仅因课程优先就把这些条款标为“已实现”；最终需修订 PRD 范围或完成实现与实测。
@@ -90,7 +109,7 @@
 - GitHub Actions：提交 `8ab9252` 的 [运行 #38538602151](https://github.com/cangshan-cloud/PBL/actions/runs/38538602151) 在 Ubuntu、Windows 后端测试均失败。测试隔离修复 `08e512b` 的 [运行 #38539572865](https://github.com/cangshan-cloud/PBL/actions/runs/38539572865) 让 Ubuntu 全部成功，Windows 仍失败；显式 UTF-8 修复 `2c5698f` 的 [运行 #38540261543](https://github.com/cangshan-cloud/PBL/actions/runs/38540261543) 使 Windows 后端测试通过，失败点转到黄金验算。`PYTHONIOENCODING=cp1252` 在本机复现了中文成功提示的 `UnicodeEncodeError`；改为 ASCII 并加回归后，提交 `c376d4a` 的 [运行 #38540761105](https://github.com/cangshan-cloud/PBL/actions/runs/38540761105) 公开页面显示整条工作流 **Success**（Ubuntu、Windows 矩阵均完成）。
 - 后续代码提交 `54b86f6`、`0a7c453`、`fffad78`、`a1e64d1` 的 GitHub Actions 运行均显示成功。最近的 `11e0ce9` 对应 [运行 #38742778282](https://github.com/cangshan-cloud/PBL/actions/runs/38742778282)，公开作业接口显示 Ubuntu 与 Windows 两个 `Verify` 作业均为 `completed/success`（2026-10-15 核对）。这只证明工作流所含单元测试、黄金验算与前端构建；不能代替 Windows Docker/WSL2 离线部署和浏览器验收。本次文档提交及更晚提交须另查其自身 CI。
 
-## 下一步顺序与放行门槛
+## 10 月后续计划与执行记录（历史）
 
 2026-10-28 后续增量：[历史固定 7 月切分](HISTORICAL_FIXED_SPLIT_QA_2026-10-28.md)已在隔离私有封存包新 Run 上完成任务、报告、V2 复现和 242 日结果一致性核对；前端单测与生产构建通过。此记录补充下面原有基线顺序，不把旧条目在当时的测试数和状态改写为当前状态；主 Compose 页面尚未重建实点。
 

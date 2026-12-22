@@ -10,7 +10,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import DatasetVersion
@@ -60,10 +60,19 @@ def _numeric_summary(values: list[float], column: str) -> dict:
 
 def validate_csv(content: bytes) -> ParsedDataset:
     try:
+        return _validate_csv(content)
+    except csv.Error as exc:
+        raise DatasetValidationError("CSV格式异常，请检查引号是否配对、单个字段是否过长") from exc
+
+
+def _validate_csv(content: bytes) -> ParsedDataset:
+    try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise DatasetValidationError("CSV必须使用UTF-8编码") from exc
-    reader = csv.DictReader(io.StringIO(text))
+    if "\x00" in text:
+        raise DatasetValidationError("CSV包含空字符，请检查文件编码")
+    reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
     fieldnames = reader.fieldnames or []
     if any(not item or not item.strip() for item in fieldnames):
         raise DatasetValidationError("CSV表头包含空字段名")
@@ -265,11 +274,14 @@ def import_csv(
     name: str,
     data_root: Path,
     quality_metadata: dict | None = None,
+    created_by: str | None = None,
 ) -> DatasetVersion:
     if not DATASET_KEY_PATTERN.fullmatch(dataset_key):
         raise DatasetValidationError("数据集标识只能包含小写字母、数字和下划线，且必须以字母开头")
     if not name.strip():
         raise DatasetValidationError("数据集名称不能为空")
+    if len(name.strip()) > 200 or len(Path(source_filename).name) > 255:
+        raise DatasetValidationError("数据集名称不能超过200个字符，文件名不能超过255个字符")
     if not source_filename.lower().endswith(".csv"):
         raise DatasetValidationError("当前阶段仅支持CSV文件")
     parsed = validate_csv(content)
@@ -293,6 +305,7 @@ def import_csv(
             checksum=checksum,
             storage_uri=str(target),
             source_filename=Path(source_filename).name,
+            created_by_username=created_by,
             quality_report={**parsed.report, **(quality_metadata or {})},
             status="draft",
         )
@@ -314,7 +327,8 @@ def list_dataset_versions(session: Session) -> list[DatasetVersion]:
     return list(session.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())))
 
 
-def register_hs300_bundle(session: Session, *, bundle_id: str, data_root: Path) -> DatasetVersion:
+def register_hs300_bundle(session: Session, *, bundle_id: str, data_root: Path,
+                          created_by: str | None = None) -> DatasetVersion:
     if not BUNDLE_ID.fullmatch(bundle_id):
         raise DatasetValidationError("无效的历史数据包标识")
     manifest_path = data_root.parent / "real" / "bundles" / bundle_id / "manifest.json"
@@ -336,6 +350,7 @@ def register_hs300_bundle(session: Session, *, bundle_id: str, data_root: Path) 
         row_count=manifest["price_rows"], symbol_count=manifest["price_symbols"],
         checksum=verified["checksum"], storage_uri=str(manifest_path.resolve()),
         source_filename="manifest.json", status="draft",
+        created_by_username=created_by,
         quality_report={
             "valid": True, "dataset_kind": "hs300_bundle_v1",
             "bundle_id": bundle_id, "verified_files": verified["verified_files"],
@@ -355,14 +370,22 @@ def get_dataset_version(session: Session, dataset_id: str) -> DatasetVersion | N
     return session.get(DatasetVersion, dataset_id)
 
 
-def publish_dataset_version(session: Session, dataset: DatasetVersion) -> DatasetVersion:
+def publish_dataset_version(session: Session, dataset: DatasetVersion, *,
+                            published_by: str | None = None) -> DatasetVersion:
     if dataset.status not in {"draft", "published"}:
         raise ValueError(f"cannot publish dataset in status {dataset.status}")
     verify_dataset_file(dataset)
     if dataset.status == "published":
         return dataset
-    dataset.status = "published"
-    dataset.published_at = datetime.now(timezone.utc)
+    # Two admins may both have loaded the same draft. Only the first may stamp it.
+    session.execute(
+        update(DatasetVersion)
+        .where(DatasetVersion.id == dataset.id, DatasetVersion.status == "draft")
+        .values(status="published", published_at=datetime.now(timezone.utc),
+                published_by_username=published_by)
+    )
     session.commit()
     session.refresh(dataset)
+    if dataset.status != "published":
+        raise ValueError("数据版本状态已变更，请刷新后重试")
     return dataset

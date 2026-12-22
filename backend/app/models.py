@@ -65,6 +65,9 @@ class DatasetVersion(Base):
     status: Mapped[str] = mapped_column(String(30), default="published")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Login names are unique and immutable, unlike editable display names.
+    created_by_username: Mapped[str | None] = mapped_column(ForeignKey("users.username"))
+    published_by_username: Mapped[str | None] = mapped_column(ForeignKey("users.username"))
 
 
 class FactorVersion(Base):

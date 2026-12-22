@@ -49,8 +49,17 @@ def _decode(content: bytes) -> tuple[str, str]:
 
 
 def adapt_cn_stock_csv(content: bytes, preview_limit: int = 10) -> AdaptedCSV:
+    try:
+        return _adapt_cn_stock_csv(content, preview_limit)
+    except csv.Error as exc:
+        raise DatasetValidationError("CSV格式异常，请检查引号是否配对、单个字段是否过长") from exc
+
+
+def _adapt_cn_stock_csv(content: bytes, preview_limit: int) -> AdaptedCSV:
     text, encoding = _decode(content)
-    reader = csv.DictReader(io.StringIO(text))
+    if "\x00" in text:
+        raise DatasetValidationError("CSV包含空字符，请检查文件编码")
+    reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
     raw_columns = reader.fieldnames or []
     if not raw_columns:
         raise DatasetValidationError("CSV缺少表头")

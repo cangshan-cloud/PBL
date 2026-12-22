@@ -22,6 +22,7 @@ from app.services.runs import create_research_run, execute_research_run
 class ReportTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
+        self.enterContext(patch.dict("os.environ", DATA_ROOT=self.temp_dir.name))
         self.engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(self.engine)
 

@@ -32,6 +32,24 @@ docker compose ps
 
 当前 Worker 容器仍以 root 运行以写入共享的 `data/` 目录；虽然 Web/API 端口只绑定本机，这套配置并非面向公网的生产加固方案。若日后扩展为共享私域部署，需要先完成非 root 权限、密钥管理、访问控制和备份策略。
 
+## 镜像源返回 403 时如何恢复
+
+如果只需启动已构建版本，先用 `docker compose images` 和 `docker image ls` 核对本地镜像。已有完整镜像时执行下面的命令，保留原数据库和数据卷。
+
+```bash
+docker compose up -d --no-build --pull never --wait
+```
+
+如果只改了应用源码，可以复用本机同项目的可信镜像。默认要求本地已有 `fbl-api:latest`、`fbl-web:latest`、`postgres:16-alpine` 和 `redis:7-alpine`。其他项目名可用 `FACTORLAB_CACHED_API` 和 `FACTORLAB_CACHED_WEB` 指向对应的本地镜像。升级前备份数据库与关联文件，确保没有正在执行的研究。
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.cached-build.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.cached-build.yml up -d --build --pull never --wait
+docker compose ps
+```
+
+覆盖配置只用于源码更新。构建步骤关闭网络，逐字节比较 `pyproject.toml`、`package.json` 和 `package-lock.json`，清单不符就停止。API 和 Worker 共用同一份后端代码。此方式沿用原镜像的运行环境，无法验证上游镜像或更新依赖。首次安装、缺少镜像、变更依赖或基础镜像时，请先恢复镜像源并按常规方式构建。启动后访问 [本机工作台](http://localhost:5173/) 并检查 Worker。
+
 ## 验收与排查
 
 ```bash
@@ -157,3 +175,16 @@ python3 tools/verify_historical_api_journey.py \
 ### 2026-10-21：隔离栈启动前预检
 
 先用 `mktemp -d /private/tmp/factorlab-browser-qa-XXXXXX` 创建新的专用目录，设置唯一项目名，再运行 `tools/verify_browser_qa_compose.py --project-name <项目名> --runtime-dir <绝对目录>`。工具只解析 `docker compose config --format json`，核对项目、端口、网络、卷、CORS、数据库与队列地址及挂载；PASS 后**仍须用完全相同**的 `-p` 和目录执行 `up`。不要对主 `fbl` 项目使用本覆盖文件。正反例及上轮隔离配置实测通过，后端 249 项通过；未重新启动隔离服务。见 [CHG-20261021-009](changes/2026-10-21-009-browser-qa-compose-preflight.md)。实际执行者：Codex。
+
+## 升级后只读复查
+
+在仓库根目录运行，使用当前 API 容器的数据库和数据卷。
+
+```bash
+docker compose exec -T api python -m app.services.storage_audit
+docker compose exec -T api python - < tools/audit_run_artifacts.py
+```
+
+第一条核对数据版本。第二条检查成功任务是否各有一条指标和报告记录，报告与逐股观测的路径、摘要是否匹配，并报告未成功任务上出现的产物。发现异常返回 1，保留原文件。先按任务 ID 定位记录，核对卷的挂载位置及备份，再决定是否恢复。脚本只检查登记的任务和文件，不搜索未登记目录，也不重算研究指标。
+
+旧任务可能没有逐股观测。脚本把这类任务计入 `without_observation_record`，不据此推断文件丢失时间。升级后应将该数与升级前对照。数据库备份不包含外部的行情、HTML 和观测文件，迁移时应同时保留对应目录。

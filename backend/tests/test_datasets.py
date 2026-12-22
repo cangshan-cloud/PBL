@@ -173,6 +173,18 @@ class DatasetValidationTests(unittest.TestCase):
 
 
 class DatasetPersistenceTests(unittest.TestCase):
+    def test_worker_uses_the_same_trimmed_symbol_and_date_as_the_quality_check(self):
+        from app.services.sample_data import load_price_file
+
+        content = b"trade_date,symbol,close\n 2025-01-02 , A ,10\n2025-01-03,A,11\n"
+        with Session(self.engine) as session:
+            dataset = import_csv(session, content=content, source_filename="spaced.csv",
+                                 dataset_key="spaced_csv", name="含空格", data_root=Path(self.temp_dir.name))
+            self.assertEqual(dataset.symbol_count, 1)
+            rows = load_price_file(Path(dataset.storage_uri), expected_checksum=dataset.checksum)
+            self.assertEqual([row.symbol for row in rows], ["A", "A"])
+            self.assertEqual(rows[0].trade_date, dataset.start_date)
+
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.engine = create_engine("sqlite:///:memory:")

@@ -1,8 +1,10 @@
 import sys
+import tempfile
 import unittest
 from datetime import date
 from math import inf, nan
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -119,6 +121,8 @@ class CompositeFactorTests(unittest.TestCase):
         self.assertEqual(original, reversed_input)
 
     def test_composite_run_persists_recipe_and_result(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict("os.environ", DATA_ROOT=root))
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(engine)
         try:

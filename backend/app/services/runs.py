@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
@@ -31,6 +32,9 @@ def utc_now() -> datetime:
 
 
 def add_run_log(session: Session, run: Run, event: str, message: str, level: str = "info") -> None:
+    progress = {"dataset_loaded": 25, "factor_calculated": 60, "metrics_calculated": 85}
+    if event in progress:
+        run.progress = progress[event]
     run.logs.append(RunLog(level=level, event=event, message=message))
     session.commit()
 
@@ -395,6 +399,46 @@ def fail_pending_enqueue(session: Session, run_id: str) -> bool:
     return marked
 
 
+def _publish_results(session: Session, run: Run, observations: list[Observation],
+                     result: dict, metrics_name: str) -> Run:
+    """Prepare files privately, then arbitrate cancellation before making results visible."""
+    from app.services.reports import create_report_artifact
+
+    run_id = run.id
+    add_run_log(session, run, "metrics_calculated", "IC、分组收益、多空净值和换手率计算完成")
+    run = _stop_if_cancelled(session, run_id)
+    if run.status == RunStatus.CANCELLED:
+        return run
+    root = get_settings().data_root
+    final = root / "artifacts" / run_id
+    final.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=final.parent, prefix=".preparing-") as work:
+        staging = Path(work)
+        observations_file = create_observation_artifact(run_id, observations, staging)
+        report_file = create_report_artifact(run, result, staging)
+        # This update and request_cancellation contend for the same row. An
+        # accepted cancellation must never be followed by a successful report.
+        completed = session.execute(
+            update(Run).where(Run.id == run_id, Run.status == RunStatus.RUNNING,
+                              Run.cancellation_requested_at.is_(None))
+            .values(status=RunStatus.SUCCESS, progress=100, finished_at=utc_now())
+        ).rowcount
+        if not completed:
+            session.rollback()
+            return _stop_if_cancelled(session, run_id)
+        for artifact in (observations_file, report_file):
+            artifact.storage_uri = str(final / artifact.name)
+        run.artifacts.extend([
+            Artifact(artifact_type="metrics", name=metrics_name, content=result),
+            observations_file, report_file,
+        ])
+        run.logs.append(RunLog(level="info", event="completed", message="研究指标与报告生成完成"))
+        session.flush()
+        (staging / "artifacts" / run_id).rename(final)
+        session.commit()
+    return get_run(session, run_id)
+
+
 def execute_research_run(session: Session, run_id: str) -> Run:
     run, claimed = claim_pending_run(session, run_id)
     if not claimed:
@@ -415,6 +459,9 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             components = {}
             audit = {}
             for key in FACTOR_WINDOWS:
+                run = _stop_if_cancelled(session, run_id)
+                if run.status == RunStatus.CANCELLED:
+                    return run
                 components[key], audit[key] = calculate_historical_observations(calendar, members, bars, key)
             observations, diagnostics = combine_factor_observations(
                 components, {key: 0.25 for key in FACTOR_WINDOWS},
@@ -441,15 +488,12 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 "historical_bundle_id": (dataset.quality_report or {}).get("bundle_id"),
                 "interpretation": "conditional_research_not_executable_trading",
             }
-            run.artifacts.append(Artifact(artifact_type="metrics", name="historical_hs300_result.json", content=result))
-            run.artifacts.append(create_observation_artifact(run.id, observations, get_settings().data_root))
-            from app.services.reports import create_report_artifact
-            run.artifacts.append(create_report_artifact(run, result, get_settings().data_root))
-            session.commit()
-            transition(session, run, RunStatus.SUCCESS)
-            return get_run(session, run_id)
+            return _publish_results(session, run, observations, result, "historical_hs300_result.json")
         rows = load_price_file(Path(dataset.storage_uri), expected_checksum=dataset.checksum)
         add_run_log(session, run, "dataset_loaded", f"数据校验通过，读取{len(rows)}行记录")
+        run = _stop_if_cancelled(session, run_id)
+        if run.status == RunStatus.CANCELLED:
+            return run
         market_positions = calendar_positions(rows)
         rows = _filter_rows(rows, parameters.get("symbols"))
         candidate_counts = Counter(row.trade_date for row in rows)
@@ -520,27 +564,13 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             "requested_symbols": parameters.get("symbols"),
             "resolved_symbol_count": len(resolved_symbols),
         }
-        add_run_log(session, run, "metrics_calculated", "IC、分组收益、多空净值和换手率计算完成")
-        run = _stop_if_cancelled(session, run_id)
-        if run.status == RunStatus.CANCELLED:
-            return run
-        run.progress = 90
-        run.artifacts.append(
-            Artifact(artifact_type="metrics", name="single_factor_result.json", content=result)
-        )
-        run.artifacts.append(create_observation_artifact(run.id, observations, get_settings().data_root))
-        from app.services.reports import create_report_artifact
-
-        run.artifacts.append(create_report_artifact(run, result, get_settings().data_root))
-        session.commit()
-        transition(session, run, RunStatus.SUCCESS)
+        return _publish_results(session, run, observations, result, "single_factor_result.json")
     except Exception as exc:
         session.rollback()
         run = get_run(session, run_id)
         if run is not None and run.status == RunStatus.RUNNING:
             transition(session, run, RunStatus.FAILED, error=str(exc)[:1000])
         raise
-    return get_run(session, run_id)
 
 
 def serialize_run(run: Run) -> dict:
