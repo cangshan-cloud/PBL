@@ -63,6 +63,8 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
         "分组收益为毛收益；成本后多空收益使用固定成本假设，尚未模拟融资融券、涨跌停、停牌和成交容量约束。",
         "结果依赖数据版本、股票池、日期范围、复权方式和预处理参数，修改任一口径都可能改变结论。",
     ]
+    if result.get("market_exposures"):
+        limitations.append("东方财富历史记录中的行业字段未核验当时可见性。固定样本存在选择偏差，勿外推到全市场。")
     if result.get("neutralization"):
         info = result["neutralization"]
         evidence.append(f"全区间采用{LABELS[info['mode']]}，调整前后共同有效 {info['paired_days']} 日，"

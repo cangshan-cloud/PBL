@@ -8,6 +8,7 @@
 
 | ID | 日期 | 类型／状态 | 内容 | 记录 | 对应位置 |
 | --- | --- | --- | --- | --- | --- |
+| CHG-20261222-003 | 2026-12-22 | feature / verified on Mac | 接入真实 A 股行业与日总市值，核对 10 股和全年 49 股样本、披露估值缺失与行业时点限制 | [记录](changes/2026-12-22-003-real-a-share-exposures.md) | `tools/fetch_a_share_exposures.py`、`backend/app/services/exposure_data.py`、`frontend/src/main.tsx`、四模块验收记录 |
 | CHG-20261222-002 | 2026-12-22 | feature / verified on Mac | 单因子与等权组合增加行业、市值和联合控制，报告增加月度稳定性与调整前后诊断 | [记录](changes/2026-12-22-002-neutralization-and-research-report.md) | `backend/app/domain/neutralization.py`、`runs.py`、`reports.py`、`frontend/src/main.tsx`、`docs/NEUTRALIZATION.md` 和四人验收记录 |
 | CHG-20261222-001 | 2026-12-22 | release / verified on Mac | 修复取消与结果发布竞争、版本追溯和实验有效日期，验收沪深 300 四因子及六类 CSV，升级主站并复查备份和存量文件 | [记录](changes/2026-12-22-001-course-release-verification.md) | `backend/app/services/runs.py`、`datasets.py`、`comparisons.py`、迁移 0005、`frontend/src/main.tsx`、`tools/verify_series_exports.py`、tools/audit_run_artifacts.py、缓存镜像配置、验收矩阵及四人材料 |
 | CHG-20261122-002 | 2026-11-22 | document scope correction / implemented | 按用户要求撤回四份独立图件附录，交付范围收敛为四人各 PBL1/PBL2 中期报告共 8 份 | [记录](changes/2026-11-22-002-withdraw-figure-appendices.md) | `docs/PBL_MIDTERM_REPORTS_2026-11-21.md`、图册与四人责任材料；删除附录产物、生成和检查脚本（无应用代码改动） |

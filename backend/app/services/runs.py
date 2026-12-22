@@ -580,6 +580,8 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 "mad_scale": parameters.get("mad_scale", 3.0) if parameters.get("winsorize", True) else None,
                 "neutralization": info["mode"],
             }
+        if (dataset.quality_report or {}).get("market_exposures"):
+            result["market_exposures"] = dataset.quality_report["market_exposures"]
         result["sample"] = {
             "price_basis": price_basis,
             "start_date": parameters.get("start_date"),

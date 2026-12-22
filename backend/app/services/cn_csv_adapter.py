@@ -62,6 +62,8 @@ def _adapt_cn_stock_csv(content: bytes, preview_limit: int) -> AdaptedCSV:
         raise DatasetValidationError("CSV包含空字符，请检查文件编码")
     reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
     raw_columns = reader.fieldnames or []
+    if any((col or "").strip() == "exposure_schema" for col in raw_columns):
+        raise DatasetValidationError("行业市值文件已标准化，请关闭自动适配后直接导入，保留校验字段")
     if not raw_columns:
         raise DatasetValidationError("CSV缺少表头")
     source_columns = [item.strip() if item else "" for item in raw_columns]

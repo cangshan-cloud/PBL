@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import DatasetVersion
+from app.services.exposure_data import ExposureCheck
 from app.services.historical_bundle import BUNDLE_ID, verify_historical_bundle
 from app.services.market_calendar import CALENDAR_VERSION, CALENDAR_SOURCES, is_announced_weekday_closure
 
@@ -85,6 +86,10 @@ def _validate_csv(content: bytes) -> ParsedDataset:
     if missing:
         raise DatasetValidationError(f"缺少必填字段：{', '.join(missing)}")
 
+    try:
+        exposures = ExposureCheck(columns) if "exposure_schema" in columns else None
+    except ValueError as exc:
+        raise DatasetValidationError(str(exc)) from exc
     seen: set[tuple[str, date]] = set()
     symbols: set[str] = set()
     dates: list[date] = []
@@ -146,6 +151,11 @@ def _validate_csv(content: bytes) -> ParsedDataset:
                 raise DatasetValidationError(f"第{line}行的high低于open、close或low")
             if "low" in numeric and numeric["low"] > min(close, numeric.get("open", close)):
                 raise DatasetValidationError(f"第{line}行的low高于open或close")
+            if exposures:
+                try:
+                    exposures.add(raw, symbol, trade_date)
+                except ValueError as exc:
+                    raise DatasetValidationError(f"第{line}行的{exc}") from exc
             seen.add(key)
             symbols.add(symbol)
             if "adj_factor" in columns and not (raw.get("adj_factor") or "").strip():
@@ -178,12 +188,17 @@ def _validate_csv(content: bytes) -> ParsedDataset:
         calendar_positions[max(observed)] - calendar_positions[min(observed)] + 1 - len(observed)
         for observed in symbol_dates.values()
     ]
+    try:
+        exposure_meta = {"market_exposures": exposures.summary()} if exposures else {}
+    except ValueError as exc:
+        raise DatasetValidationError(str(exc)) from exc
     return ParsedDataset(
         row_count=rows,
         symbol_count=len(symbols),
         start_date=min(dates),
         end_date=max(dates),
         report={
+            **exposure_meta,
             "valid": True,
             "checked_rows": rows,
             "duplicate_count": 0,

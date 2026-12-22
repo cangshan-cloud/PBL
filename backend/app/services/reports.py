@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.models import Artifact, Run
 from app.domain.research import ic_histogram
 from app.domain.neutralization import SYNTHETIC_SHA256
+from app.services.exposure_data import DISCLOSURE
 from app.services.conclusions import build_run_conclusion
 from app.services.runs import get_run, list_runs
 
@@ -26,6 +27,13 @@ COVERAGE_STATUS_LABELS = {"valid": "可计算", "insufficient_sample": "样本�
 def _dataset_risk_disclosures(dataset, parameters: dict | None = None) -> list[str]:
     report = dataset.quality_report or {}
     warnings: list[str] = []
+    if report.get("market_exposures"):
+        warnings.append(DISCLOSURE)
+        exposure = report["market_exposures"]
+        if exposure.get("cohort"):
+            absent = "、".join(exposure["unavailable_symbols"]) or "无"
+            warnings.append(f"2024 年初沪深 300 成分中固定抽取 50 只，可用 {exposure['available_count']} 只。"
+                            f"估值源无记录的证券为 {absent}。剔除停牌及 ST 行，未跟随指数换样。")
     known_demo = (
         dataset.dataset_key == "demo_daily"
         and dataset.version == "0.2.0"

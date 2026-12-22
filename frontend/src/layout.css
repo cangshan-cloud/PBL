@@ -226,3 +226,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .exposure-review small { color: #587165; }
 .exposure-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 16px; margin: 16px 0; color: #587165; font-size: 13px; }
 .exposure-values b { display: block; color: #173128; font-variant-numeric: tabular-nums; font-size: 18px; margin-top: 6px; }
+
+.market-audit { margin: 12px 0; padding: 14px 16px; border-left: 3px solid #26775b; background: #f3f8f4; font-size: 13px; line-height: 1.6; }
+.market-audit p { margin: 5px 0; }
+.market-audit small { color: #52665e; }
+.market-audit summary { cursor: pointer; color: #176348; margin-top: 6px; }
+.market-audit code { overflow-wrap: anywhere; }
+.exposure-review p[role="note"] { color: #805517; font-size: 13px; line-height: 1.55; }

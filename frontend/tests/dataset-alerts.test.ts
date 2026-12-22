@@ -71,3 +71,25 @@ test("adapter preview names affected dates and sealed calendar version", () => {
   assert.match(adapterCalendarDetails({ calendar_uncovered_years: [2027] }) ?? "", /未覆盖年份：2027/);
   assert.equal(adapterCalendarDetails({}), null);
 });
+
+test("daily market exposures disclose price basis, unverified history and thin regressions", () => {
+  const dataset = { id: "d", dataset_key: "data", version: "1", name: "test", quality_report: {
+    columns: ["industry", "total_mv"], market_exposures: { schema: "baostock_eastmoney_v1",
+      trading_days: 117, matched_rows: 1170, industry_count: 7, changed_symbols: 0, source_sha256: "a".repeat(64),
+      max_cap_difference_cny: 0, industry_point_in_time_verified: false, min_joint_residual_df: 2 } } };
+  const notice = importedCsvProvenanceNotice(dataset)!;
+  for (const text of ["后复权", "未复权", "人民币元", "未经核实", "自由度偏低"]) assert.ok(notice.includes(text));
+  dataset.quality_report.market_exposures.min_joint_residual_df = 8;
+  assert.ok(!importedCsvProvenanceNotice(dataset)?.includes("自由度偏低"));
+});
+
+test("fixed-cohort notices disclose unavailable symbols instead of implying full index coverage", () => {
+  const notice = importedCsvProvenanceNotice({ id: "q", name: "test", dataset_key: "cohort", version: "v",
+    quality_report: { columns: ["industry", "total_mv"], market_exposures: {
+      schema: "baostock_eastmoney_v1", trading_days: 242, matched_rows: 11841, industry_count: 34,
+      changed_symbols: 0, source_sha256: "a".repeat(64), max_cap_difference_cny: 0,
+      industry_point_in_time_verified: false, min_joint_residual_df: 13, selected_count: 50,
+      available_count: 49, unavailable_symbols: ["600837.SH"],
+    } } });
+  for (const text of ["50 只", "49 只", "600837.SH", "未随指数调仓"]) assert.ok(notice?.includes(text));
+});
