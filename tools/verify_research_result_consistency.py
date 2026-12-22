@@ -10,6 +10,7 @@ import json
 import math
 import sys
 from datetime import date
+from itertools import combinations
 from pathlib import Path
 from statistics import fmean, pstdev
 
@@ -177,11 +178,84 @@ def verify_time_split_consistency(result: dict) -> dict[str, int]:
     return summary
 
 
+def _verify_icir(plan, params, train, index, means, keys):
+    """Independently verify capped weights via the budget optimality conditions."""
+    fold = plan["folds"][index]
+    previous = plan["folds"][index-1]["weights"] if index else {}
+    history = plan["training_ic"]
+    days = [d for d in train if all(history[d][k] is not None for k in keys)]
+    scores = {}
+    for k in keys:
+        sd = pstdev(history[d][k] for d in days)
+        ratio = means[k] / sd if sd > 1e-12 else None
+        _optional_close(fold["icir"][k], ratio, "icir")
+        scores[k] = ratio or 0.
+    norm = sum(map(abs, scores.values()))
+    if norm <= 1e-12:
+        raise ValueError("icir: no informative factors")
+    target = {k: v/norm for k, v in scores.items()}
+    weights = fold["weights"]
+    for k in keys:
+        _close(fold["icir_weights"][k], target[k], "icir target")
+    change = sum(abs(weights[k] - previous[k]) for k in keys)/2 if previous else None
+    _optional_close(fold["weight_turnover"], change, "factor turnover")
+    if plan["weighting"] == "rolling_icir":
+        for k in keys:
+            _close(weights[k], target[k], "icir weight")
+        return
+    cfg = plan["optimization"]
+    if any(cfg[k] != params[k] for k in ("max_weight", "turnover_penalty", "correlation_penalty", "holding_penalty")):
+        raise ValueError("optimization configuration mismatch")
+    cap = cfg["max_weight"]
+    inertia = cfg["turnover_penalty"] if previous else 0.
+    redundancy = {k: [] for k in keys}
+    pairs = list(combinations(keys, 2))
+    if len(fold["correlations"]) != len(pairs):
+        raise ValueError("correlation pair count")
+    for j, (left, right) in enumerate(pairs):
+        pair = fold["correlations"][j]
+        if (pair["left"], pair["right"]) != (left, right):
+            raise ValueError("correlation keys")
+        values = [plan["training_correlations"][d][j] for d in days]
+        if not all(0 <= v <= 1 for v in values):
+            raise ValueError("correlation outside range")
+        avg = fmean(values)
+        _close(pair["mean_abs"], avg, "mean absolute correlation")
+        redundancy[left].append(avg)
+        redundancy[right].append(avg)
+    _close(sum(map(abs, weights.values())), 1., "gross weight")
+    lower, upper = -math.inf, math.inf
+    for k in keys:
+        penalty = fmean(redundancy[k])
+        _close(fold["redundancy"][k], penalty, "redundancy")
+        b = target[k] + inertia * previous.get(k, 0.)
+        x = abs(weights[k])
+        if x > cap + 1e-12 or weights[k] * (b or target[k]) < 0 or (not target[k] and x):
+            raise ValueError("optimized weight cap or sign")
+        if not target[k]:
+            continue
+        holding = 0.
+        if cfg["holding_penalty"]:
+            holding = _number(fold["holding_turnover"][k], "training turnover")
+            if not 0 <= holding <= 4 or not 0 < fold["holding_transitions"] < len(train):
+                raise ValueError("invalid training turnover")
+        residual = abs(b) - (1 + inertia + cfg["correlation_penalty"] * penalty
+                             + cfg["holding_penalty"] * holding) * x
+        if x < cap - 1e-12:
+            lower = max(lower, residual)
+        if x > 1e-12:
+            upper = min(upper, residual)
+    if lower > upper + 1e-10:
+        raise ValueError("optimized weights do not satisfy constrained minimum")
+
+
 def verify_rolling_consistency(result: dict, params: dict) -> dict[str, int]:
     """Rebuild each fit from saved component ICs without invoking the engine."""
     plan = result.get("walk_forward")
-    if not isinstance(plan, dict) or params.get("weighting") != "rolling_ic" or "time_split" in result:
+    if not isinstance(plan, dict) or params.get("weighting") not in ("rolling_ic", "rolling_icir", "optimized") or "time_split" in result:
         raise ValueError("rolling_ic: inconsistent validation mode")
+    if params["weighting"] != plan.get("weighting", "rolling_ic"):
+        raise ValueError("rolling weight method mismatch")
     window, step = params["training_window"], params["rebalance_interval"]
     if not (20 <= window <= 252 and 1 <= step <= 60 and plan["training_window"] == window
             and plan["rebalance_interval"] == step and params["standardize"]):
@@ -220,7 +294,10 @@ def verify_rolling_consistency(result: dict, params: dict) -> dict[str, int]:
             raise ValueError("rolling_ic: zero norm")
         for k in keys:
             _close(fold["mean_ic"][k], means[k], "rolling_ic.mean")
-            _close(fold["weights"][k], means[k] / norm, "rolling_ic.weight")
+            ic_weights = fold["weights"] if params["weighting"] == "rolling_ic" else fold["ic_weights"]
+            _close(ic_weights[k], means[k] / norm, "rolling_ic.weight")
+        if params["weighting"] != "rolling_ic":
+            _verify_icir(plan, params, train, index, means, keys)
         for metric in ("ic", "rank_ic"):
             values = [daily[d][metric] for d in test if d in daily and daily[d][metric] is not None]
             if len(values) != fold["valid_" + metric + "_days"]:
@@ -469,7 +546,7 @@ def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) ->
     task = bundle.get("task")
     parameters = task.get("parameters") if isinstance(task, dict) else None
     declared_cutoff = parameters.get("validation_start_date") if isinstance(parameters, dict) else None
-    if "walk_forward" in result or (parameters or {}).get("weighting") == "rolling_ic":
+    if "walk_forward" in result or (parameters or {}).get("weighting") in ("rolling_ic", "rolling_icir", "optimized"):
         summary.update(verify_rolling_consistency(result, parameters or {}))
     elif "time_split" in result:
         if not isinstance(result["time_split"], dict) or declared_cutoff != result["time_split"].get("validation_start_date"):

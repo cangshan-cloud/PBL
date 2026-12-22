@@ -31,6 +31,40 @@ SAMPLE_CSV = Path(__file__).resolve().parents[2] / "data" / "sample" / "daily_pr
 
 
 class ApiJourneyTests(unittest.TestCase):
+    def test_icir_and_constrained_strategy_comparison(self):
+        from tools.verify_research_result_consistency import verify_rolling_consistency
+        headers = self.auth("researcher", "research12345")
+        route = "/api/v1/research/composite-tasks"
+        params = {"factors": ["momentum_20d", "reversal_5d", "volatility_20d"],
+                  "training_window": 30, "rebalance_interval": 10, "neutralization": "size"}
+        for change, status in [({"max_weight":.3}, 400), ({"turnover_penalty":11}, 422),
+                               ({"weighting":"equal", "correlation_penalty":1}, 400)]:
+            self.assertEqual(self.client.post(route, headers=headers,
+                json={**params, "weighting":"optimized", **change}).status_code, status)
+        for method, count in [("rolling_icir", 3), ("optimized", 4)]:
+            response = self.client.post(route, headers=headers, json={**params, "weighting":method,
+                **({"holding_penalty":1.} if method == "optimized" else {})})
+            self.assertEqual(response.status_code, 201, response.text[:200])
+            task = response.json()
+            self.assertEqual(task["status"], "success", task.get("error_summary"))
+            result = task["result"]
+            plan = result["walk_forward"]
+            self.assertEqual(len(plan["strategies"]), count)
+            self.assertEqual(plan["strategies"][-1]["net_return"], result["long_short_net_total_return"])
+            if method == "rolling_icir":
+                original = result["ic_mean"]
+            else:
+                self.assertAlmostEqual(original, plan["strategies"][2]["ic"])
+                self.assertTrue(all(max(map(abs, f["weights"].values())) <= .5 for f in plan["folds"]))
+            uid = task["id"]
+            replay = self.client.get(f"/api/v1/research/tasks/{uid}/reproducibility.json", headers=headers).json()
+            saved = replay["task"]["parameters"]
+            verify_rolling_consistency(result, saved)
+            self.assertIn("同样本策略对比", self.client.get(f"/api/v1/reports/{uid}/delivery", headers=headers).text)
+            plan["folds"][0]["weights"]["momentum_20d"] += .01
+            with self.assertRaises(ValueError):
+                verify_rolling_consistency(result, saved)
+
     def test_rolling_ic_oos_report_and_replay(self):
         headers = self.auth("researcher", "research12345")
         route = "/api/v1/research/composite-tasks"

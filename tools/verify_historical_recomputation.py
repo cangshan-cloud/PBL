@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.domain.composite import combine_factor_observations
 from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
 from app.domain.research import evaluate
+from app.domain.weight_optimizer import options
 from app.domain.walk_forward import historical_walk_forward, summarize
 from app.domain.time_split import evaluate_time_split
 from app.services.coverage import enrich_daily_coverage
@@ -75,7 +76,8 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
     task, dataset = export["task"], export["dataset"]
     parameters = task["parameters"]
     groups = parameters["groups"]
-    rolling = parameters.get("weighting") == "rolling_ic"
+    method = parameters.get("weighting")
+    rolling = method in ("rolling_ic", "rolling_icir", "optimized")
     expected_components = [
         {"key": key, "version": "1.0.0", "lookback": window, "weight": None if rolling else 0.25}
         for key, window in FACTOR_WINDOWS.items()
@@ -93,7 +95,9 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         if (type(window) is not int or not 20 <= window <= (116 if validation_start else 240)
                 or type(step) is not int or not 1 <= step <= 60):
             raise ValueError("unsupported historical rolling configuration")
-        expected_parameters.update(weighting="rolling_ic", training_window=window, rebalance_interval=step)
+        expected_parameters.update(weighting=method, training_window=window, rebalance_interval=step)
+        if method == "optimized":
+            expected_parameters.update(options(parameters, len(FACTOR_WINDOWS)))
     if validation_start is not None:
         expected_parameters["validation_start_date"] = "2024-07-01"
     if (task["status"] != "success" or task["dataset_version_id"] != dataset["id"] or

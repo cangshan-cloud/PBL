@@ -1,3 +1,5 @@
+export const weightingNames = {equal:"等权", rolling_ic:"滚动 IC 加权", rolling_icir:"滚动 ICIR", optimized:"ICIR 约束优化"} as const;
+export type Weighting = keyof typeof weightingNames;
 export type ResearchMode = "single" | "composite" | "historical";
 export const controlNames = { none: "不做中性化", industry: "行业中性化", size: "市值中性化", industry_size: "行业与市值联合中性化" } as const;
 export type Neutralization = keyof typeof controlNames;
@@ -9,7 +11,11 @@ export type ResearchConfigurationInput = {
   factorId: string | null;
   factorDefaultLookback: number | null;
   compositeFactors: string[];
-  rollingIc?: boolean;
+  weighting?: Weighting;
+  maxWeight?: number;
+  correlationPenalty?: number;
+  turnoverPenalty?: number;
+  holdingPenalty?: number;
   trainingWindow?: number;
   rebalanceInterval?: number;
   lookback: number;
@@ -36,7 +42,13 @@ export function validateResearchConfiguration(
   datasetEnd: string | null = null,
 ): string | null {
   if (!Number.isInteger(input.groups) || input.groups < 2 || input.groups > 10) return "分组数量须为 2～10 的整数";
-  if (input.mode !== "single" && input.rollingIc) {
+  if (input.mode !== "single" && input.weighting && input.weighting !== "equal") {
+    if (input.weighting === "optimized") {
+      const count = input.mode === "historical" ? 4 : input.compositeFactors.length;
+      const cap = input.maxWeight ?? .5;
+      if (!Number.isFinite(cap) || cap > 1 || cap * count < 1) return "单因子绝对权重上限不能超过 100%，上限乘以因子数须至少为 100%";
+      if ([input.correlationPenalty ?? 1, input.turnoverPenalty ?? .5, input.holdingPenalty ?? 0].some(v => !Number.isFinite(v) || v < 0 || v > 10)) return "各惩罚系数须为 0～10";
+    }
     const window = input.trainingWindow ?? 60, step = input.rebalanceInterval ?? 20;
     if (input.mode === "composite" && !input.standardize) return "滚动 IC 加权需要开启标准化";
     const limit = input.mode === "historical" ? (input.historicalSplitEnabled ? 116 : 240) : 252;
@@ -108,8 +120,10 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
     ...(input.neutralization && input.neutralization !== "none" ? { neutralization: input.neutralization } : {}),
     ...sample,
   };
-  const weighting = input.rollingIc ? {
-    weighting: "rolling_ic", training_window: input.trainingWindow ?? 60,
+  const weighting = input.weighting && input.weighting !== "equal" ? {
+    ...(input.weighting === "optimized" ? {max_weight: input.maxWeight ?? .5,
+      correlation_penalty: input.correlationPenalty ?? 1, turnover_penalty: input.turnoverPenalty ?? .5, holding_penalty: input.holdingPenalty ?? 0} : {}),
+    weighting: input.weighting, training_window: input.trainingWindow ?? 60,
     rebalance_interval: input.rebalanceInterval ?? 20,
   } : {};
   const parameters: Record<string, unknown> | null = !datasetId ? null : mode === "historical"

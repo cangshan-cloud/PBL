@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Artifact, Run
 from app.domain.research import ic_histogram
+from app.domain.weight_optimizer import METHODS
 from app.domain.neutralization import SYNTHETIC_SHA256
 from app.services.exposure_data import DISCLOSURE
 from app.services.conclusions import build_run_conclusion
@@ -95,21 +96,44 @@ def _rolling_table(plan):
                   f"累计 {universe['unique_members']} 只成分，样本外有收益观测 {universe['oos_members']} 只。"
                   "按信号日名单入池，次日调出仍按可用行情核算。下方历史排除审计覆盖全年。</p>"
                   f"<ul>{changes}</ul>")
+    strategy_table = ""
+    rule = "成分日 IC 均值除以各均值绝对值之和，保留正负号。"
+    if plan.get("strategies"):
+        rule = "各成分日均 IC 除以总体标准差得到 ICIR，再按绝对值之和归一化。零波动因子不参与。"
+        cfg = plan.get("optimization")
+        if cfg:
+            rule += (f"优化后单因子上限 {_fmt(cfg['max_weight'], True)}，训练期平均绝对截面相关性惩罚 "
+                     f"{cfg['correlation_penalty']}，相邻段权重调整惩罚 {cfg['turnover_penalty']}，"
+                     f"单因子训练期双边持仓换手惩罚 {cfg['holding_penalty']}。")
+        comparisons = "".join(
+            f"<tr><td>{METHODS[s['method']]}</td><td>{s['valid_ic_days']} / {s['portfolio_days']}</td>"
+            f"<td>{_fmt(s['ic'])}</td><td>{_fmt(s['rank_ic'])}</td><td>{_fmt(s['turnover'], True)}</td>"
+            f"<td>{_fmt(s['net_return'], True)}</td><td>{_fmt(s['drawdown'], True)}</td><td>{_fmt(s['sharpe'])}</td></tr>"
+            for s in plan["strategies"])
+        warning = "分组日期不一致，收益不可直接比较。" if any(not s["matched_dates"] for s in plan["strategies"]) else ""
+        strategy_table = (
+            "<h3>同样本策略对比</h3><p>各策略按自身有效日汇总。换手为持仓日均双边换手，"
+            f"权重调整率为相邻段因子权重差绝对值之和的一半。{warning}</p>"
+            "<div class='month-table'><table><thead><tr><th>策略</th><th>IC 日 / 分组日</th><th>IC</th>"
+            "<th>Rank IC</th><th>换手</th><th>净收益</th><th>最大回撤</th><th>夏普</th></tr></thead>"
+            f"<tbody>{comparisons}</tbody></table></div>")
     rows = []
     for fold in plan["folds"]:
         weights = "<br>".join(f"{html.escape(k)} {_fmt(fold['mean_ic'][k])} / {_fmt(w, True)}"
                               for k, w in fold["weights"].items())
+        if fold.get("icir"):
+            weights += f"<br>权重调整 {_fmt(fold['weight_turnover'], True)}"
         rows.append(f"<tr><td>{fold['train_start']} 至 {fold['train_end']}<br>有效 {fold['valid_days']} 日</td>"
                     f"<td>{fold['embargo']}</td><td>{fold['test_start']} 至 {fold['test_end']}</td>"
                     f"<td>{weights}</td><td>{_fmt(fold['ic_mean'])} / {_fmt(fold['rank_ic_mean'])}</td></tr>")
     return (
         f"<h2>滚动样本外验证 · {len(rows)} 段</h2>{roster}<p>绩效汇总仅覆盖样本外信号。"
         f"每 {plan['rebalance_interval']} 个市场日重估一次，用此前 {plan['training_window']} 日共同有效的"
-        "成分日 IC 均值除以各均值绝对值之和，保留正负号。每次隔离前一日，段内冻结权重。"
+        f"{rule}每次隔离前一日，段内冻结权重。"
         "早期验证收益实现后可进入后续训练。反复调参会削弱验证独立性。</p>"
         f"<p>共同有效 {paired['paired_days']} 日，等权 IC {_fmt(paired['before']['ic'])}，"
         f"滚动 IC {_fmt(paired['after']['ic'])}。缺次日收益排除 {plan['excluded_labels']} 条。</p>"
-        "<div class='month-table'><table><thead><tr><th>训练期</th><th>隔离日</th><th>样本外</th>"
+        f"{strategy_table}<div class='month-table'><table><thead><tr><th>训练期</th><th>隔离日</th><th>样本外</th>"
         "<th>成分均值 / 权重</th><th>IC / Rank IC</th></tr></thead><tbody>"
         + "".join(rows) + "</tbody></table></div>")
 

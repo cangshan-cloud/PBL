@@ -60,7 +60,11 @@ class ResearchRequest(BaseModel):
 
 
 class CompositeResearchRequest(BaseModel):
-    weighting: Literal["equal", "rolling_ic"] = "equal"
+    weighting: Literal["equal", "rolling_ic", "rolling_icir", "optimized"] = "equal"
+    max_weight: float | None = Field(default=None, gt=0, le=1, strict=True)
+    correlation_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
+    turnover_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
+    holding_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
     training_window: int = Field(default=60, ge=20, le=252, strict=True)
     rebalance_interval: int = Field(default=20, ge=1, le=60, strict=True)
     neutralization: Literal["none", "industry", "size", "industry_size"] = "none"
@@ -80,7 +84,11 @@ class CompositeResearchRequest(BaseModel):
 
 
 class HistoricalResearchRequest(BaseModel):
-    weighting: Literal["equal", "rolling_ic"] = "equal"
+    weighting: Literal["equal", "rolling_ic", "rolling_icir", "optimized"] = "equal"
+    max_weight: float | None = Field(default=None, gt=0, le=1, strict=True)
+    correlation_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
+    turnover_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
+    holding_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
     training_window: int = Field(default=60, ge=20, le=240, strict=True)
     rebalance_interval: int = Field(default=20, ge=1, le=60, strict=True)
     neutralization: Literal["none"] = "none"

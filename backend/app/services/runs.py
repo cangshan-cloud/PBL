@@ -15,6 +15,7 @@ from app.domain.composite import combine_factor_observations
 from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
 from app.domain.research import calendar_positions, evaluate
 from app.domain.research import Observation, PriceRow
+from app.domain.weight_optimizer import DEFAULTS, METHODS, options
 from app.domain.walk_forward import historical_walk_forward, walk_forward, summarize
 from app.domain.time_split import evaluate_time_split
 from app.models import Artifact, DatasetVersion, Experiment, FactorVersion, Run, RunLog, RunStatus
@@ -175,9 +176,15 @@ def create_research_run(session: Session, parameters: dict, created_by_id: str |
 
 def _weighting(parameters: dict, max_window: int = 252) -> tuple[str, bool]:
     weighting = parameters.get("weighting", "equal")
-    if weighting not in ("equal", "rolling_ic"):
+    if weighting not in METHODS:
         raise ValueError("不支持的组合权重")
-    rolling = weighting == "rolling_ic"
+    rolling = weighting != "equal"
+    supplied = {k: parameters.pop(k, None) for k in DEFAULTS}
+    custom = {k: v for k, v in supplied.items() if v is not None}
+    if weighting == "optimized":
+        parameters.update(options(custom, len(parameters.get("factors", FACTOR_WINDOWS))))
+    elif custom:
+        raise ValueError("权重上限与惩罚参数仅适用于 ICIR 约束优化")
     if rolling and not parameters.get("standardize", True):
         raise ValueError("滚动 IC 加权需要开启标准化")
     for field, default, low, high in (("training_window", 60, 20, max_window), ("rebalance_interval", 20, 1, 60)):
@@ -202,7 +209,7 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
     definitions = [get_factor(key) for key in factor_keys]
     factor_versions = {item.factor_key: item for item in ensure_factor_catalog(session)}
     weighting, rolling = _weighting(parameters)
-    composite_factor = ensure_composite_factor(session, rolling)
+    composite_factor = ensure_composite_factor(session, weighting)
     dataset_id = parameters.get("dataset_version_id")
     dataset = session.get(DatasetVersion, dataset_id) if dataset_id else demo_dataset
     if dataset is None:
@@ -235,7 +242,7 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
         "components": components,
     }
     experiment = Experiment(
-        name=_research_name(f"{len(components)}因子{'滚动 IC 加权' if rolling else '等权'}组合研究", parameters),
+        name=_research_name(f"{len(components)}因子{METHODS[weighting]}组合研究", parameters),
         dataset_version_id=dataset.id,
         factor_version_id=composite_factor.id,
         parameters=stored_parameters,
@@ -261,7 +268,7 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
     parameters = dict(parameters)
     # 117 pre-July roster days minus the embargo, or 242 minus embargo and one test day.
     weighting, rolling = _weighting(parameters, 116 if validation_start else 240)
-    factor = ensure_composite_factor(session, rolling)
+    factor = ensure_composite_factor(session, weighting)
     stored = {
         "mode": "historical_hs300_2024", "dataset_version_id": dataset.id,
         "groups": int(parameters.get("groups", 5)), "factors": list(FACTOR_WINDOWS),
@@ -277,10 +284,12 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
         stored.update(training_window=parameters["training_window"], rebalance_interval=parameters["rebalance_interval"])
     if not 2 <= stored["groups"] <= 10:
         raise ValueError("groups must be between 2 and 10")
+    if weighting == "optimized":
+        stored.update({k: parameters[k] for k in DEFAULTS})
     if validation_start is not None:
         stored["validation_start_date"] = validation_start
     experiment = Experiment(
-        name="2024沪深300动态池滚动 IC 研究" if rolling else "2024沪深300历史四因子研究", dataset_version_id=dataset.id,
+        name=f"2024沪深300动态池{METHODS[weighting]}研究" if rolling else "2024沪深300历史四因子研究", dataset_version_id=dataset.id,
         factor_version_id=factor.id, parameters=stored,
         created_by_id=created_by_id, code_version=source_fingerprint(),
     )
@@ -487,7 +496,7 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 raise ValueError("historical research requires a published CSI 300 bundle")
             calendar, members, bars = load_historical_bundle(Path(dataset.storage_uri), dataset.checksum)
             add_run_log(session, run, "dataset_loaded", f"历史数据包校验通过：{len(calendar)}个市场日、{len(members)}个成员日")
-            rolling = parameters.get("weighting") == "rolling_ic"
+            rolling = parameters.get("weighting", "equal") != "equal"
             components = {}
             audit = {}
             for key in FACTOR_WINDOWS:
@@ -548,7 +557,7 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             raise ValueError("selected sample contains fewer symbols than the requested groups")
         add_run_log(session, run, "sample_selected", f"样本筛选完成，共{len(resolved_symbols)}只证券")
         composite_diagnostics = None
-        rolling = parameters.get("weighting") == "rolling_ic"
+        rolling = parameters.get("weighting", "equal") != "equal"
         if parameters.get("mode") == "composite":
             component_observations = {
                 item["key"]: _filter_observations(

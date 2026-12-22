@@ -1,9 +1,11 @@
 """Sequential one-step IC fitting. Only realized labels enter each training slice."""
 from collections import defaultdict
 from dataclasses import replace
+from itertools import combinations
 from math import ceil, isfinite, isnan
 from statistics import fmean
 
+from app.domain.weight_optimizer import fit_icir, options, training_turnover
 from app.domain.composite import combine_factor_observations
 from app.domain.neutralization import paired_summary, prepare_signal
 from app.domain.research import evaluate, pearson, preprocess_observations
@@ -54,7 +56,15 @@ def walk_forward(components, rows, positions, params):
     first = next((i for i, d in enumerate(days) if d.isoformat() >= cutoff), len(days)) if cutoff else window + 1
     if first < window + 1 or first >= len(days):
         raise ValueError(f"历史不足，需在首个样本外信号前保留 {window} 个训练日和 1 个隔离日，并提供次日行情")
+    method = params.get("weighting", "rolling_ic")
+    config = options(params, len(keys)) if method == "optimized" else None
+    enhanced = method in ("rolling_icir", "optimized")
     history, folds, weighted, equal = {}, [], [], []
+    pair_history, alternatives, holdings = {}, {}, {}
+    if enhanced:
+        alternatives["ic_weights"] = []
+    if config:
+        alternatives["icir_weights"] = []
     for i in range(first, len(days), step):
         train, test = days[i-window-1:i-1], days[i:i+step]
         for day in train:
@@ -64,7 +74,25 @@ def walk_forward(components, rows, positions, params):
             returns = [indexed[keys[0]][s].forward_return for s in sample]
             history[day] = {k: pearson([indexed[k][s].factor for s in sample], returns)
                             if len(sample) >= 2 else None for k in keys}
+            if config and all(v is not None for v in history[day].values()):
+                cross = {k: [indexed[k][s].factor for s in sample] for k in keys}
+                pair_history[day] = {(a, b): abs(pearson(cross[a], cross[b])) for a, b in combinations(keys, 2)}
+                groups = params["groups"]
+                if config["holding_penalty"] and len(sample) >= groups:
+                    holdings[day] = {}
+                    for k in keys:
+                        ordered = sorted(sample, key=lambda s: (indexed[k][s].factor, s[1]))
+                        holdings[day][k] = ({s[1] for s in ordered[:ceil(len(sample)/groups)]},
+                                            {s[1] for s in ordered[-(len(sample)//groups):]})
         fit = fit_weights(train, history, keys)
+        if config and config["holding_penalty"]:
+            fit.update(training_turnover(train, holdings, keys))
+        if enhanced:
+            valid = [d for d in train if all(v is not None for v in history[d].values())]
+            correlations = {p: fmean(pair_history[d][p] for d in valid)
+                            for p in combinations(keys, 2)} if config else {}
+            fit_icir(fit, [history[d] for d in valid], keys, folds[-1]["weights"] if folds else None,
+                     config, correlations)
         folds.append({"train_start": str(train[0]), "train_end": str(train[-1]),
                       "embargo": str(days[i-1]), "test_start": str(test[0]),
                       "test_end": str(test[-1]), "test_days": len(test), **fit})
@@ -73,6 +101,8 @@ def walk_forward(components, rows, positions, params):
                 source = indexed[keys[0]][s]
                 weighted.append(replace(source, factor=sum(indexed[k][s].factor * fit["weights"][k] for k in keys)))
                 equal.append(replace(source, factor=fmean(indexed[k][s].factor for k in keys)))
+                for name, items in alternatives.items():
+                    items.append(replace(source, factor=sum(indexed[k][s].factor * fit[name][k] for k in keys)))
 
     # Fit exposure controls before masking missing t+1 labels, on both arms.
     scores, controls = prepare_signal(weighted, rows, params, True)
@@ -82,7 +112,7 @@ def walk_forward(components, rows, positions, params):
     oos = {k: _labeled([x for x in m.values() if x.trade_date >= days[first]]) for k, m in indexed.items()}
     _, diag = combine_factor_observations(oos, dict.fromkeys(keys, 1.), winsorize=False, standardize=False)
     clip = params.get("winsorize", True)
-    diag.update(method="rolling_ic", weights={}, component_preprocessing={
+    diag.update(method=method, weights={}, component_preprocessing={
         "winsorize": clip, "standardize": True, "method": "MAD" if clip else "none",
         "mad_scale": params.get("mad_scale", 3.) if clip else None})
     base = evaluate(_labeled(reference), params["groups"], winsorize=False, standardize=False,
@@ -90,7 +120,29 @@ def walk_forward(components, rows, positions, params):
     plan = {"training_window": window, "rebalance_interval": step, "folds": folds,
             "training_ic": {str(day): values for day, values in history.items()},
             "excluded_labels": len(scores) - diag["common_coverage"]}
+    if enhanced:
+        plan.update(weighting=method, optimization=config)
+        if config:
+            plan["training_correlations"] = {str(d): list(pairs.values()) for d, pairs in pair_history.items()}
+        plan["strategies"] = [_strategy("equal", base, base)]
+        for name, items in alternatives.items():
+            signals, _ = prepare_signal(items, rows, params, True)
+            comparison = evaluate(_labeled(signals), params["groups"], winsorize=False, standardize=False,
+                                  transaction_cost_bps=params["transaction_cost_bps"])
+            plan["strategies"].append(_strategy("rolling_ic" if name == "ic_weights" else "rolling_icir",
+                                                comparison, base))
     return _labeled(scores), controls, diag, plan, base
+
+
+def _strategy(method, result, base):
+    risk = result["portfolio_risk"].get("net", {})
+    return {"method": method, "ic": result["ic_mean"], "rank_ic": result["rank_ic_mean"],
+            "valid_ic_days": sum(r["ic"] is not None for r in result["ic_series"]),
+            "portfolio_days": len(result["long_short_series"]),
+            "matched_dates": [p["date"] for p in result["long_short_series"]] ==
+                             [p["date"] for p in base["long_short_series"]],
+            "turnover": result["long_short_turnover"], "net_return": risk.get("total_return"),
+            "drawdown": risk.get("max_drawdown"), "sharpe": risk.get("sharpe")}
 
 
 def summarize(plan, base, result):
@@ -109,6 +161,8 @@ def summarize(plan, base, result):
     plan["equal_net_return"] = base["long_short_net_total_return"]
     plan["same_portfolio_dates"] = ([x["date"] for x in base["long_short_series"]] ==
                                     [x["date"] for x in result["long_short_series"]])
+    if "strategies" in plan:
+        plan["strategies"].append(_strategy(plan["weighting"], result, base))
     result["walk_forward"] = plan
 
 

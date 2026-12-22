@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import DatasetVersion, FactorVersion, utc_now
+from app.domain.weight_optimizer import METHODS
 from app.domain.factors import FACTOR_REGISTRY
 from app.services.sample_data import sample_file
 from app.services.datasets import validate_csv
@@ -45,8 +46,12 @@ def ensure_factor_catalog(session: Session) -> list[FactorVersion]:
     return factors
 
 
-def ensure_composite_factor(session: Session, rolling: bool = False) -> FactorVersion:
-    key = "rolling_ic_composite" if rolling else "equal_weight_composite"
+def ensure_composite_factor(session: Session, weighting: str = "equal") -> FactorVersion:
+    key = "equal_weight_composite" if weighting == "equal" else weighting + "_composite"
+    formula = {"equal": "sum(zscore(component_i) * weight_i)",
+               "rolling_ic": "sum(z_i * mean_ic_i) / sum(abs(mean_ic_i))",
+               "rolling_icir": "sum(z_i * ICIR_i) / sum(abs(ICIR_i))",
+               "optimized": "sum(z_i * capped_redundancy_turnover_projection(ICIR)_i)"}[weighting]
     factor = session.scalar(
         select(FactorVersion).where(
             FactorVersion.factor_key == key,
@@ -56,10 +61,10 @@ def ensure_composite_factor(session: Session, rolling: bool = False) -> FactorVe
     if factor is None:
         factor = FactorVersion(
             factor_key=key,
-            name="滚动 IC 加权组合" if rolling else "等权多因子组合",
+            name=METHODS[weighting] + "组合" if weighting != "equal" else "等权多因子组合",
             category="composite",
             version="1.0.0",
-            formula="sum(z_i * mean_ic_i) / sum(abs(mean_ic_i))" if rolling else "sum(zscore(component_i) * weight_i)",
+            formula=formula,
             description="各成分因子按日预处理后，在共同样本上使用归一化权重合成。",
             parameter_schema={"factors": {"type": "array", "minItems": 2, "maxItems": 6}},
         )

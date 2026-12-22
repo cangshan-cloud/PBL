@@ -179,7 +179,7 @@ test("neutralization binds results to the specific exposure controls and rejects
 });
 
 test("rolling composite fits and cutoff bind the result to its submitted configuration", () => {
-  const input = {...base, mode: "composite" as const, rollingIc: true, validationStart: "2025-05-02"};
+  const input = {...base, mode: "composite" as const, weighting: "rolling_ic" as const, validationStart: "2025-05-02"};
   const built = buildResearchConfiguration(input);
   assert.equal(built.parameters?.weighting, "rolling_ic");
   assert.equal(built.parameters?.training_window, 60);
@@ -188,14 +188,14 @@ test("rolling composite fits and cutoff bind the result to its submitted configu
   for (const change of [{trainingWindow: 19}, {rebalanceInterval: 1.2}, {standardize: false}]) {
     assert.ok(validateResearchConfiguration({...input, ...change}));
   }
-  for (const change of [{trainingWindow: 90}, {rebalanceInterval: 5}, {rollingIc: false}]) {
+  for (const change of [{trainingWindow: 90}, {rebalanceInterval: 5}, {weighting: "equal" as const}]) {
     assert.notEqual(buildResearchConfiguration({...input, ...change}).key, built.key);
   }
-  assert.equal(buildResearchConfiguration({...base, rollingIc: true}).key, buildResearchConfiguration(base).key);
+  assert.equal(buildResearchConfiguration({...base, weighting: "rolling_ic" as const}).key, buildResearchConfiguration(base).key);
 });
 
 test("historical rolling uses only sealed components, windows and the optional July boundary", () => {
-  const cfg = {...base, mode:"historical" as const, rollingIc:true, historicalSplitEnabled:true,
+  const cfg = {...base, mode:"historical" as const, weighting: "rolling_ic" as const, historicalSplitEnabled:true,
     trainingWindow:116, rebalanceInterval:10, standardize:false, validationStart:"2030-01-01"};
   assert.equal(validateResearchConfiguration(cfg), null);
   assert.deepEqual(buildResearchConfiguration(cfg).parameters, {
@@ -205,5 +205,28 @@ test("historical rolling uses only sealed components, windows and the optional J
   assert.ok(validateResearchConfiguration({...cfg, trainingWindow:117}));
   assert.equal(validateResearchConfiguration({...cfg, trainingWindow:240, historicalSplitEnabled:false}), null);
   assert.ok(validateResearchConfiguration({...cfg, rebalanceInterval:0}));
-  assert.equal(buildResearchConfiguration({...cfg, rollingIc:false}).parameters?.training_window, undefined);
+  assert.equal(buildResearchConfiguration({...cfg, weighting: "equal" as const}).parameters?.training_window, undefined);
+});
+
+test("optimization knobs bind only to optimized ordinary and historical submissions", () => {
+  const cfg = {...base, mode:"composite" as const, weighting:"optimized" as const,
+    maxWeight:.4, correlationPenalty:1.5, turnoverPenalty:0, holdingPenalty:1.2};
+  assert.ok(validateResearchConfiguration(cfg));
+  const valid = {...cfg, compositeFactors:[...cfg.compositeFactors, "market_cap"]};
+  assert.equal(validateResearchConfiguration(valid), null);
+  const built = buildResearchConfiguration(valid);
+  assert.equal(built.parameters?.max_weight, .4);
+  assert.equal(built.parameters?.turnover_penalty, 0);
+  assert.equal(built.parameters?.holding_penalty, 1.2);
+  assert.notEqual(built.key, buildResearchConfiguration({...valid, correlationPenalty:2}).key);
+  const historical = {...cfg, mode:"historical" as const, standardize:false};
+  assert.equal(validateResearchConfiguration(historical), null);
+  assert.equal(buildResearchConfiguration(historical).parameters?.correlation_penalty, 1.5);
+  for (const p of [{turnoverPenalty:11}, {maxWeight:.24}, {correlationPenalty:NaN}]) {
+    assert.ok(validateResearchConfiguration({...historical, ...p}));
+  }
+  const plain = {...cfg, weighting:"rolling_icir" as const};
+  assert.equal(validateResearchConfiguration(plain), null);
+  assert.equal(buildResearchConfiguration(plain).parameters?.max_weight, undefined);
+  assert.equal(buildResearchConfiguration(plain).key, buildResearchConfiguration({...plain, maxWeight:.8}).key);
 });

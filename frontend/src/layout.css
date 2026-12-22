@@ -258,3 +258,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .risk-scroll th:first-child{text-align:left}
 .risk-scroll thead{background:#f4f7f2;color:#496357}
 .risk-scroll tbody td:nth-child(3){color:#9d4229;font-weight:600}
+.rolling-config .optimization-fields{grid-column:1/-1;display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));align-items:center;padding-top:14px;border-top:1px solid #e0e9e2}
+.strategy-table .chosen-method{background:#e9f4eb;font-weight:650;color:#16563c}
+.strategy-table{margin-bottom:12px}
