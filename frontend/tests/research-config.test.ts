@@ -165,3 +165,15 @@ test("invalid samples and component counts are rejected before submission", () =
   assert.equal(buildResearchConfiguration({ ...base, validationStart: "2025-04-01" }).parameters?.validation_start_date, "2025-04-01");
   assert.equal(validateResearchConfiguration(base, "2025-01-01", "2025-06-30"), null);
 });
+
+test("neutralization binds results to the specific exposure controls and rejects missing columns", () => {
+  const controlled = { ...base, neutralization: "industry_size" as const, datasetColumns: ["total_mv", "industry"] };
+  assert.equal(validateResearchConfiguration(controlled), null);
+  assert.match(validateResearchConfiguration({ ...controlled, datasetColumns: ["industry"] })!, /total_mv/);
+  assert.match(validateResearchConfiguration({ ...controlled, datasetColumns: ["total_mv"] })!, /industry/);
+  assert.notEqual(buildResearchConfiguration(controlled).key, buildResearchConfiguration(base).key);
+  for (const mode of ["single", "composite"] as const) {
+    assert.equal(buildResearchConfiguration({ ...controlled, mode }).parameters?.neutralization, "industry_size");
+  }
+  assert.equal(buildResearchConfiguration({ ...controlled, mode: "historical" }).parameters?.neutralization, undefined);
+});

@@ -1,4 +1,6 @@
 export type ResearchMode = "single" | "composite" | "historical";
+export const controlNames = { none: "不做中性化", industry: "行业中性化", size: "市值中性化", industry_size: "行业与市值联合中性化" } as const;
+export type Neutralization = keyof typeof controlNames;
 export type PriceBasis = "source_close" | "factor_adjusted";
 
 export type ResearchConfigurationInput = {
@@ -13,6 +15,7 @@ export type ResearchConfigurationInput = {
   standardize: boolean;
   transactionCostBps: number;
   priceBasis: PriceBasis;
+  neutralization?: Neutralization;
   sourceAdjustmentFlags?: unknown;
   datasetColumns?: string[];
   missingAdjustmentCount?: number;
@@ -31,6 +34,14 @@ export function validateResearchConfiguration(
 ): string | null {
   if (!Number.isInteger(input.groups) || input.groups < 2 || input.groups > 10) return "分组数量须为 2～10 的整数";
   if (input.mode === "historical") return null;
+  const control = input.neutralization ?? "none";
+  if (input.datasetColumns && control !== "none") {
+    const missing = [
+      ...(control !== "size" && !input.datasetColumns.includes("industry") ? ["industry（行业）"] : []),
+      ...(control !== "industry" && !input.datasetColumns.includes("total_mv") ? ["total_mv（总市值）"] : []),
+    ];
+    if (missing.length) return "中性化缺少 " + missing.join("、") + "，请更换数据版本或关闭中性化";
+  }
   if (input.priceBasis === "factor_adjusted" && input.sourceAdjustmentFlags &&
       (!Array.isArray(input.sourceAdjustmentFlags) ||
        (input.sourceAdjustmentFlags.length > 0 &&
@@ -84,6 +95,7 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
     mad_scale: 3,
     transaction_cost_bps: input.transactionCostBps,
     price_basis: input.priceBasis,
+    ...(input.neutralization && input.neutralization !== "none" ? { neutralization: input.neutralization } : {}),
     ...sample,
   };
   const parameters: Record<string, unknown> | null = !datasetId ? null : mode === "historical"

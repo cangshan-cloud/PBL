@@ -76,7 +76,7 @@ class ChinaStockCsvAdapterTests(unittest.TestCase):
     def test_preview_warns_about_weekend_dates_without_dropping_rows(self):
         source = b"date,code,close\n20250104,000001,10\n20250104,600000,11\n20250106,000001,12\n"
         adapted = adapt_cn_stock_csv(source)
-        self.assertEqual(adapted.report["adapter_version"], "1.3.1")
+        self.assertEqual(adapted.report["adapter_version"], "1.4.0")
         self.assertEqual(adapted.report["validation"]["weekend_date_count"], 1)
         self.assertEqual(adapted.report["validation"]["weekend_row_count"], 2)
         self.assertTrue(any("导入前核对" in warning for warning in adapted.report["warnings"]))

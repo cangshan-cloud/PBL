@@ -220,3 +220,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .report-preview { min-height: 420px; height: 62vh; }
   .comparison-table th, .comparison-table td { min-width: 120px; padding: 10px; }
 }
+
+.price-basis a { color: #176348; text-underline-offset: 3px; }
+.exposure-review { padding: 20px; margin: 16px 0; }
+.exposure-review small { color: #587165; }
+.exposure-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 16px; margin: 16px 0; color: #587165; font-size: 13px; }
+.exposure-values b { display: block; color: #173128; font-variant-numeric: tabular-nums; font-size: 18px; margin-top: 6px; }

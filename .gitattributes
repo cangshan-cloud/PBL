@@ -1,1 +1,2 @@
 data/sample/*.csv text eol=lf
+frontend/public/neutralization-demo.csv text eol=lf

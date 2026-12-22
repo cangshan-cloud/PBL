@@ -42,6 +42,7 @@ class UserUpdateRequest(BaseModel):
 
 
 class ResearchRequest(BaseModel):
+    neutralization: Literal["none", "industry", "size", "industry_size"] = "none"
     price_basis: Literal["source_close", "factor_adjusted"] = "source_close"
     factor: str = "momentum_20d"
     dataset_version_id: str | None = None
@@ -58,6 +59,7 @@ class ResearchRequest(BaseModel):
 
 
 class CompositeResearchRequest(BaseModel):
+    neutralization: Literal["none", "industry", "size", "industry_size"] = "none"
     price_basis: Literal["source_close", "factor_adjusted"] = "source_close"
     dataset_version_id: str | None = None
     start_date: date | None = None
@@ -74,6 +76,7 @@ class CompositeResearchRequest(BaseModel):
 
 
 class HistoricalResearchRequest(BaseModel):
+    neutralization: Literal["none"] = "none"
     dataset_version_id: str
     groups: int = Field(default=5, ge=2, le=10)
     validation_start_date: Literal["2024-07-01"] | None = None

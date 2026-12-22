@@ -11,11 +11,13 @@
 | C · 因子与检验 | 10 股真实样本独立复算 96 日动量 IC。2024 年沪深 300 四因子研究覆盖 242 日、72,366 条观测，IC 与 Rank IC 的最大绝对差约 1.11×10⁻¹⁶，五组收益和扣费多空复算一致 | 实验比较按共同有效 IC 日统计。检验结果不构成可成交收益或投资建议 |
 | D · 工作台与交付 | 浏览器下载六份 CSV，2,908 行与同一任务的 V2 复现包一致。HTML 与交付接口返回的字节一致 | 本轮由 Codex 代执行，队长的独立产品试用待补 |
 
-后端 343 项、前端 92 项测试、前端生产构建及手算样例通过。300 股 × 756 个交易日的合成单因子任务用时 3.966 秒。主站六类 HTTP 查询最高 85.7 毫秒。测试环境与计时边界见[本轮变更和实测证据](changes/2026-12-22-001-course-release-verification.md)，个人模块范围见[四人功能分工](TEAM_MODULE_DIVISION_2026-11-20.md)。
+后端 349 项、前端 93 项测试、前端生产构建及手算样例通过。300 股 × 756 个交易日的合成单因子任务用时 3.966 秒。主站六类 HTTP 查询最高 85.7 毫秒。测试环境与计时边界见[本轮变更和实测证据](changes/2026-12-22-001-course-release-verification.md)，个人模块范围见[四人功能分工](TEAM_MODULE_DIVISION_2026-11-20.md)。
 
 **升级与存量核对。** 升级前备份已在断网临时 PostgreSQL 还原。主站 27 份报告的文件摘要全部一致，其中 26 个任务未登记逐股观测，无法直接重算严格同样本指标。复查方法见[部署说明](ORBSTACK_DEPLOYMENT.md)。
 
-**完整 PRD 仍有缺口。** [PRD V1.0](PRD.md) 中的 Parquet/DuckDB、行业与市值中性化、通用行业历史与财务公告时点数据链路、服务端 PDF 尚未交付。PDF 可通过浏览器打印获得。按队长要求，本轮暂缓 Windows 部署和正式演示。以上判断仅覆盖已实测的 Mac 课程范围。
+**中性化和研究报告。** 单因子及等权组合已支持行业、对数市值和联合控制。隔离环境的合成样本有 62 个共同有效日，744 个标准化残差与独立最小二乘解最大绝对差小于 10⁻¹²。浏览器下载的 HTML 包含研究要点、月度稳定性、成本影响与中性化对照。[操作和适用范围](NEUTRALIZATION.md) · [验收记录](changes/2026-12-22-002-neutralization-and-research-report.md)
+
+**完整 PRD 仍有缺口。** [PRD V1.0](PRD.md) 中的 Parquet/DuckDB、通用行业历史与财务公告时点数据链路、服务端 PDF 尚未交付。PDF 可通过浏览器打印获得。按队长要求，本轮暂缓 Windows 部署和正式演示。以上判断仅覆盖已实测的 Mac 课程范围。
 
 ## 10 月验收沿革
 
@@ -65,7 +67,7 @@
 | §5.2：证券主表、日历、复权、行业历史、基准行情与财务披露时点 | 部分 | CSV 字段和价格口径见 [`DATASET_FORMAT.md`](DATASET_FORMAT.md)、[`PRICE_BASIS.md`](PRICE_BASIS.md)；适配来源 `adjustflag` 在新报告/交付副本披露但不作乘数，见 [`CN_DATA_ADAPTER.md`](CN_DATA_ADAPTER.md)；历史包含日历、成员、行情、交易/ST 状态 | 来源状态仍须与原数据核对；行业历史、完整基准和财务公告时点未形成通用数据链路；不得宣称财务无前视偏差 |
 | §5.3：六个版本化内置因子 | 已验（Mac），真实样本有限制 | `backend/app/domain/factors.py::FACTOR_REGISTRY`、`backend/app/services/catalog.py`；`backend/tests/test_factors.py` | 演示 CSV 可覆盖六因子；真实 BaoStock 样本不含总市值，2024 历史包仅跑四个价格/换手率因子；C 需明确解释差异 |
 | §5.4：样本／日期选择、MAD 去极值、Z-score、异步任务 | 已验（Mac） | `backend/app/services/runs.py`、`backend/app/tasks.py`、`backend/app/domain/research.py`；`backend/tests/test_research.py`、`test_api_journey.py`；[隔离浏览器同一新版本 Worker 任务与日志](MAC_ISOLATED_BROWSER_JOURNEY_2026-10-21.md)；[已复权来源提交前防重复调整](changes/2026-10-22-005-early-double-adjustment-guard.md)及[研究页浏览器实点](MAC_PRICE_BASIS_BROWSER_QA_2026-10-22.md) | [容器页面复权检查](MAC_CONTAINER_PRICE_BASIS_BROWSER_QA_2026-10-22.md)及[子集任务与报告](MAC_SYMBOL_ADJ_GAP_BROWSER_RUN_2026-10-23.md)已补验。普通 CSV 仍无完整交易所日历 |
-| §5.4：行业与市值中性化 | 未实现 | [`SINGLE_FACTOR_ANALYSIS.md`](SINGLE_FACTOR_ANALYSIS.md) 记录边界 | 保持为缺口；若导师明确要求，先取得行业/市值时点数据及黄金结果，再评估实现量 |
+| §5.4：行业与市值中性化 | 已验（Mac 合成数据） | [逐日中性化与报告](NEUTRALIZATION.md)，单因子和等权组合的 API、分段与复现包回归通过 | 需另备可信的逐日行业和市值数据。固定沪深 300 历史包缺少这两列，暂不支持该选项 |
 | §5.4：进度、日志、取消、失败重试 | 已验（Mac） | [阶段与取消语义](TASK_EXECUTION.md)及[运行中取消和重试实测](changes/2026-12-22-001-course-release-verification.md)，另有报告生成期间取消及写盘失败的回归测试 | 计算步骤间响应取消，无法立即中断单次同步运算 |
 | §5.5：IC、Rank IC、ICIR、分组／多空净值、换手率、成本口径 | 已验（Mac），非实盘回测 | `backend/app/domain/research.py`；`backend/tests/test_research.py`；[`GOLDEN_RESEARCH_VERIFICATION.md`](GOLDEN_RESEARCH_VERIFICATION.md)；[严格同样本 IC 手算黄金样本](MATCHED_COMPARISON_GOLDEN.md)；[`SINGLE_FACTOR_ANALYSIS.md`](SINGLE_FACTOR_ANALYSIS.md)；[10 月 15 日逐日均值](changes/2026-10-15-010-group-daily-mean-correction.md)、[并列值分组](changes/2026-10-15-011-deterministic-factor-ties.md)、[输入校验](changes/2026-10-15-012-research-observation-validation.md) | C 责任包继续保留独立黄金算式和差异证据；不得把统计检验等同于可成交收益；旧报告不自动按新口径重算 |
 | §5.5、P1：历史沪深 300 成分与停牌/ST 可交易性 | 已验（Mac 私有包），来源边界未消除 | `backend/app/domain/historical_research.py`、`backend/app/services/historical_bundle.py`；[`HS300_BUNDLE.md`](HS300_BUNDLE.md)、[`INDEPENDENT_HS300_SPOTCHECK.md`](INDEPENDENT_HS300_SPOTCHECK.md)；[加载时字节复验](changes/2026-10-15-017-historical-load-snapshot.md) | 封存包需另行取得；成分生效时点、ST 源状态未全量独立核验；公式复算与来源核实分别记录在 C、B 模块 |

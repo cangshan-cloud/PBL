@@ -23,6 +23,7 @@ class PriceRow:
     total_mv: float | None = None
     pe: float | None = None
     adj_factor: float | None = None
+    industry: str | None = None
 
 
 @dataclass(frozen=True)

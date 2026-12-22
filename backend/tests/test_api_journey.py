@@ -31,6 +31,53 @@ SAMPLE_CSV = Path(__file__).resolve().parents[2] / "data" / "sample" / "daily_pr
 
 
 class ApiJourneyTests(unittest.TestCase):
+    def test_neutralized_research_compares_final_scores_and_archives_exposure_checks(self):
+        admin = self.auth("admin", "admin12345")
+        researcher = self.auth("researcher", "research12345")
+        endpoint = "/api/v1/research/tasks"
+        missing = self.client.post(endpoint, headers=researcher, json={"neutralization": "industry"})
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("industry", missing.text)
+        self.assertEqual(self.client.post("/api/v1/research/historical-tasks", headers=researcher,
+                                         json={"dataset_version_id": "test", "neutralization": "size"}).status_code, 422)
+        source = Path(__file__).resolve().parents[2] / "frontend/public/neutralization-demo.csv"
+        upload = self.client.post("/api/v1/datasets/import", headers=admin,
+                                  data={"dataset_key": "demo_exposure", "name": "合成行业变更样本"},
+                                  files={"file": (source.name, source.read_bytes(), "text/csv")})
+        self.assertEqual(upload.status_code, 201, upload.text)
+        version = upload.json()["id"]
+        self.assertEqual(self.client.post(f"/api/v1/datasets/{version}/publish", headers=admin).status_code, 200)
+        tasks = []
+        for route, params in [(endpoint, {"factor": "pe"}), ("/api/v1/research/composite-tasks",
+                                                            {"factors": ["market_cap", "pe"]})]:
+            response = self.client.post(route, headers=researcher, json={
+                **params, "dataset_version_id": version, "groups": 3,
+                "neutralization": "industry_size", "validation_start_date": "2025-03-03"})
+            self.assertEqual(response.status_code, 201, response.text[:200])
+            task = response.json()
+            self.assertEqual(task["status"], "success", task.get("error_summary"))
+            tasks.append(task)
+            result = task["result"]
+            info = result["neutralization"]
+            self.assertEqual(info["paired_days"], 62)
+            self.assertEqual(result["coverage"], 744)
+            self.assertAlmostEqual(info["after"]["ic"], result["ic_mean"])
+            self.assertLess(max(d["max_abs_group_mean"] for d in info["daily"]), 1e-10)
+            self.assertLess(max(abs(d["log_size_correlation"]) for d in info["daily"]), 1e-10)
+            run_id = task["id"]
+            report = self.client.get(f"/api/v1/reports/{run_id}/delivery", headers=researcher)
+            self.assertEqual(report.status_code, 200)
+            for title in ("中性化合成样本", "月度稳定性", "研究要点", "行业与对数总市值", "调整后减调整前", "2025-03"):
+                self.assertIn(title, report.text)
+            snapshot = self.client.get(f"{endpoint}/{run_id}/reproducibility.json", headers=researcher)
+            self.assertEqual(snapshot.json()["result"]["neutralization"], info)
+        comparison = self.client.post("/api/v1/research/comparisons", headers=researcher,
+                                      json={"run_ids": [task["id"] for task in tasks]}).json()
+        for task, matched in zip(tasks, comparison["matched_sample"]["items"]):
+            self.assertAlmostEqual(matched["ic_mean"], task["result"]["ic_mean"])
+        for task, matched in zip(tasks, comparison["matched_validation_sample"]["items"]):
+            self.assertAlmostEqual(matched["ic_mean"], task["result"]["time_split"]["validation"]["ic_mean"])
+
     def test_historical_fixed_split_survives_task_report_and_conclusion(self):
         researcher = self.auth("researcher", "research12345")
         days = [date(2024, 6, 1) + timedelta(days=index) for index in range(45)]

@@ -4,6 +4,8 @@
 
 [查看当前进度与 PRD 差距](docs/PRD_ACCEPTANCE_MATRIX_2026-10-14.md) · [2026-12-22 实测记录](docs/changes/2026-12-22-001-course-release-verification.md) · [Mac 启动与镜像源故障处理](docs/ORBSTACK_DEPLOYMENT.md)
 
+研究工作台支持行业、市值和联合中性化。可[下载合成样本](frontend/public/neutralization-demo.csv)，按[研究步骤](docs/NEUTRALIZATION.md)运行，随后到报告中心查看调整前后对照、月度稳定性与成本影响。
+
 ## 目录
 
 - `backend/`：FastAPI 接口、领域模型和纯 Python 研究计算核心。

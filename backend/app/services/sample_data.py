@@ -38,6 +38,7 @@ def load_price_file(path: Path, expected_checksum: str | None = None) -> list[Pr
             total_mv=optional_number(row, "total_mv"),
             pe=optional_number(row, "pe"),
             adj_factor=optional_number(row, "adj_factor"),
+            industry=(row.get("industry") or "").strip() or None,
         )
         for row in csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""))
     ]

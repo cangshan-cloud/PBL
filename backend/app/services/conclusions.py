@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 
 from app.models import Run, RunStatus
+from app.domain.neutralization import LABELS, SYNTHETIC_SHA256
 
 
 def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
@@ -62,7 +63,13 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
         "分组收益为毛收益；成本后多空收益使用固定成本假设，尚未模拟融资融券、涨跌停、停牌和成交容量约束。",
         "结果依赖数据版本、股票池、日期范围、复权方式和预处理参数，修改任一口径都可能改变结论。",
     ]
-    if run.experiment.dataset_version.dataset_key == "demo_daily":
+    if result.get("neutralization"):
+        info = result["neutralization"]
+        evidence.append(f"全区间采用{LABELS[info['mode']]}，调整前后共同有效 {info['paired_days']} 日，"
+                        f"IC 均值由{_fmt(info['before']['ic'])}变为{_fmt(info['after']['ic'])}。")
+        limitations.append("逐日控制因子得分的线性暴露，不能保证分组持仓中性。历史行业和市值时点取决于输入文件。")
+    if (run.experiment.dataset_version.dataset_key == "demo_daily"
+            or getattr(run.experiment.dataset_version, "checksum", None) == SYNTHETIC_SHA256):
         limitations.insert(0, "当前使用仓库合成演示数据，只能用于软件验收，不得形成真实市场或投资结论。")
     historical = run.experiment.parameters.get("mode") == "historical_hs300_2024"
     if historical:

@@ -21,6 +21,7 @@ COLUMN_ALIASES = {
     "adj_factor": ("adj_factor", "复权因子"),
     "turnover_rate": ("turnover_rate", "turn", "换手率"),
     "total_mv": ("total_mv", "总市值"),
+    "industry": ("industry", "行业", "所属行业", "行业代码"),
     "pe": ("pe", "pe_ttm", "pettm", "市盈率", "市盈率ttm"),
 }
 ALIAS_LOOKUP = {
@@ -28,8 +29,8 @@ ALIAS_LOOKUP = {
     for canonical, aliases in COLUMN_ALIASES.items()
     for alias in aliases
 }
-STANDARD_ORDER = ["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount", "adj_factor", "turnover_rate", "total_mv", "pe"]
-NUMERIC_COLUMNS = set(STANDARD_ORDER) - {"trade_date", "symbol"}
+STANDARD_ORDER = ["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount", "adj_factor", "turnover_rate", "total_mv", "pe", "industry"]
+NUMERIC_COLUMNS = set(STANDARD_ORDER) - {"trade_date", "symbol", "industry"}
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,7 @@ def _adapt_cn_stock_csv(content: bytes, preview_limit: int) -> AdaptedCSV:
         preview=preview,
         report={
             "adapter": "cn_stock_csv_auto",
-            "adapter_version": "1.3.1",
+            "adapter_version": "1.4.0",
             "source_adjustment_flags": sorted(adjustment_flags),
             "source_encoding": encoding,
             "source_columns": source_columns,

@@ -122,6 +122,7 @@ def compare_runs(runs: Iterable[Run]) -> dict:
                 "ic_end_date": max(dates) if dates else None,
                 "sample_symbols": sorted(set(parameters.get("symbols") or [])),
                 "preprocessing": {
+                    "neutralization": parameters.get("neutralization", "none"),
                     "winsorize": bool(parameters.get("winsorize", True)),
                     "standardize": bool(parameters.get("standardize", True)),
                     "mad_scale": float(parameters.get("mad_scale", 3)) if parameters.get("winsorize", True) else None,
@@ -194,6 +195,8 @@ def compare_runs(runs: Iterable[Run]) -> dict:
         warnings.append("实际多空分组日期集合不同；多空收益和换手率均按各任务原始可分组日期计算，未在共同日期上重新计算。")
     if any(item["sample_symbols"] != baseline["sample_symbols"] for item in items[1:]):
         warnings.append("所选任务的证券筛选条件不同，指标差异可能来自股票池变化。")
+    if len({item["preprocessing"]["neutralization"] for item in items}) > 1:
+        warnings.append("中性化任务使用各自原截面保存的残差，交集内不重新拟合行业或市值暴露。")
     if any(item["preprocessing"] != baseline["preprocessing"] for item in items[1:]):
         warnings.append("所选任务的去极值或标准化参数不同，请结合预处理差异解释结果。")
     if any(item["code_version"] != baseline["code_version"] for item in items[1:]):
@@ -279,7 +282,9 @@ def _matched_ic_summary(
     daily_maps = []
     for run, points in zip(selected, observation_maps):
         params = run.experiment.parameters
-        composite = params.get("mode") in {"composite", "historical_hs300_2024"}
+        # Neutralized artifacts already contain the final signal, including any residual Z-score.
+        composite = (params.get("mode") in {"composite", "historical_hs300_2024"}
+                     or params.get("neutralization", "none") != "none")
         matched = evaluate(
             [points[key] for key in ordered_keys], int(params.get("groups", 5)),
             winsorize=False if composite else bool(params.get("winsorize", True)),

@@ -4,12 +4,15 @@ import hashlib
 import html
 import json
 import math
+from collections import defaultdict
+from statistics import fmean
 from pathlib import Path
 
 from sqlalchemy.orm import Session
 
 from app.models import Artifact, Run
 from app.domain.research import ic_histogram
+from app.domain.neutralization import SYNTHETIC_SHA256
 from app.services.conclusions import build_run_conclusion
 from app.services.runs import get_run, list_runs
 
@@ -28,6 +31,8 @@ def _dataset_risk_disclosures(dataset, parameters: dict | None = None) -> list[s
         and dataset.version == "0.2.0"
         and dataset.checksum == "c65db778f6a08c69e4b8d246e146bc67f158fd4d313350d8340009337614a10e"
     )
+    if dataset.checksum == SYNTHETIC_SHA256:
+        warnings.append("该版本为中性化合成样本，行业归属和行情均为模拟数据，按工作日生成，不能作为真实市场证据。")
     if known_demo or (dataset.dataset_key == "demo_daily" and report.get("source") == "bundled_demo"):
         warnings.append("该版本为内置合成演示数据，按工作日生成而非真实沪深交易日历；研究结果仅供软件功能验收，不能作为真实市场证据。")
     elif isinstance(report.get("columns"), list) and report.get("dataset_kind") != "hs300_bundle_v1":
@@ -212,6 +217,83 @@ def _daily_series_detail(result: dict) -> str:
         f'<tbody>{"".join(rows)}</tbody></table></div></details>'
         f'<p class="print-series-note">逐日序列核对表含 {len(dates)} 个已知日期；'
         '打印版不包含逐日明细。请在同 Run HTML 报告展开查看，或核对逐日 CSV 与复现包。</p>'
+    )
+
+
+def _research_brief(result: dict) -> str:
+    """Summarize the same archived daily series used by the charts."""
+    series = sorted(result.get("ic_series", []), key=lambda row: row["date"])
+    if not series:
+        return ""
+    months = defaultdict(list)
+    for row in series:
+        months[row["date"][:7]].append(row)
+    rows = []
+    positive = eligible = 0
+    for month, points in months.items():
+        ic = [row["ic"] for row in points if row.get("ic") is not None]
+        ranks = [row["rank_ic"] for row in points if row.get("rank_ic") is not None]
+        mean = fmean(ic) if ic else None
+        eligible += bool(ic)
+        positive += bool(ic and mean > 0)
+        ratio = sum(v > 0 for v in ic) / len(ic) if ic else None
+        rows.append(f"<tr><td>{html.escape(month)}</td><td>{len(ic)} / {len(points)}</td>"
+                    f"<td>{_fmt(mean)}</td><td>{_fmt(fmean(ranks) if ranks else None)}</td>"
+                    f"<td>{_fmt(ratio, True)}</td></tr>")
+    valid = sum(row.get("ic") is not None for row in series)
+    direction = result.get("ic_mean")
+    finding = ("有效截面不足，无法判断线性相关方向。" if direction is None else
+               "样本内平均 IC 为零。" if direction == 0 else
+               f"样本内因子值与下一交易日收益的平均相关方向为{'正' if direction > 0 else '负'}。")
+    gross, net = result.get("long_short_total_return"), result.get("long_short_net_total_return")
+    cost = ("没有可比较的多空组合收益。" if gross is None or net is None else
+            f"按单边 {_fmt(result.get('transaction_cost_bps'))} bps 计费，多空累计收益由 {_fmt(gross, True)} "
+            f"变为 {_fmt(net, True)}，相差 {(gross-net)*100:.2f} 个百分点。")
+    return (
+        '<section class="brief"><h3>研究要点 · 全区间</h3>'
+        f'<p>信号区间 {html.escape(series[0]["date"])} 至 {html.escape(series[-1]["date"])}，'
+        f'共 {len(series)} 个有观测的信号日，其中 {valid} 日可计算 IC。{finding}</p>'
+        f'<p>{cost}</p><p>月均 IC 为正的月份有 {positive} 个，可计算月份共 {eligible} 个。'
+        '各月样本长度可能不同，方向统计不代表显著性或未来收益。</p></section>'
+        '<h3>月度稳定性</h3><div class="month-table"><table><thead><tr><th>信号月</th>'
+        '<th>有效 IC 日 / 观测日</th><th>平均 IC</th><th>平均 Rank IC</th><th>IC 正值占比</th>'
+        '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>'
+        '<p>按信号日自然月汇总。两个均值各自排除缺失值，正值占比以有效 IC 日为分母。首尾月可能不完整。</p>'
+    )
+
+
+def _exposure_section(result: dict) -> str:
+    info = result.get("neutralization")
+    if not info:
+        return "<p>本次检验未控制行业或市值暴露。</p>"
+    label = {"industry": "行业", "size": "对数总市值", "industry_size": "行业与对数总市值"}[info["mode"]]
+    daily = info["daily"]
+    target = ("等权合成后的组合得分。成分 IC 和相关矩阵仍描述调整前的成分" if info["target"] == "composite"
+              else "单因子得分")
+    correlations = [abs(d["log_size_correlation"]) for d in daily if d["log_size_correlation"] is not None]
+    comparison = []
+    for key, title in (("ic", "IC 均值"), ("rank_ic", "Rank IC 均值")):
+        a, b = info["before"][key], info["after"][key]
+        change = b - a if a is not None and b is not None else None
+        comparison.append(f"<tr><td>{title}</td><td>{_fmt(a)}</td><td>{_fmt(b)}</td><td>{_fmt(change)}</td></tr>")
+    pre, post = info["before"]["ic"], info["after"]["ic"]
+    note = ""
+    if pre is not None and post is not None and pre * post < 0:
+        note = "<p><b>调整前后 IC 均值方向相反。</b> 请结合验证期和分月结果检查稳定性，不能仅凭方向变化判断因果关系。</p>"
+    return (
+        f'<h3>中性化诊断 · {label}</h3><p>控制对象为{target}。使用信号日逐股字段做每日等权最小二乘回归，'
+        '以残差检验次日收益。行业按当日分类分组，市值取自然对数。'
+        f'残差{"已标准化" if info["standardize_residual"] else "未再标准化"}。</p>'
+        '<table><thead><tr><th>指标</th><th>调整前</th><th>调整后</th><th>调整后减调整前</th></tr></thead>'
+        '<tbody>' + "".join(comparison) + f'</tbody></table>{note}'
+        f'<p>对照限于调整前后 IC 和 Rank IC 均有效的 {info["paired_days"]} 日。没有共同有效日时保留空值。'
+        '全区间摘要使用各指标自身的有效日，因此可能与本表不同。</p>'
+        f'<p>最小残差自由度 {min(d["residual_df"] for d in daily)}，'
+        f'残差全零 {sum(d["zero_residual"] for d in daily)} 日，'
+        f'单股行业合计 {sum(d["singleton_count"] for d in daily)} 个行业日。'
+        f'截面或行业组内均值最大绝对值 {max(d["max_abs_group_mean"] for d in daily):.2e}。'
+        + (f'残差与对数市值的日相关系数最大绝对值 {max(correlations):.2e}。' if correlations else "")
+        + '</p><p>分类与市值取自上传文件，需另核对历史时点和单位。因子得分的线性暴露被控制后，分组持仓仍可能有行业或规模偏离。</p>'
     )
 
 
@@ -416,13 +498,17 @@ body{{font-family:Inter,'PingFang SC','Microsoft YaHei',sans-serif;color:#173128
 .chart-scroll{{overflow-x:auto}}.chart-scroll svg{{min-width:560px}}@media print{{.chart-scroll svg{{min-width:0}}}}
 .meta-grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}.meta{{min-width:0;overflow-wrap:anywhere}}@media(max-width:600px){{main{{padding:24px 16px}}.grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}.meta-grid{{grid-template-columns:minmax(0,1fr)}}}}
 .print-series-note{{display:none}}@media print{{.series-detail{{display:none}}.print-series-note{{display:block;padding:10px 12px;border-left:3px solid #d5a22f;background:#fff9eb;font-size:12px}}}}
+.brief{{margin:22px 0;padding:16px 22px;border-left:4px solid #26775b;background:#e8f1ec;break-inside:avoid}}.brief h3{{margin:0 0 8px}}.brief p{{margin:6px 0}}.month-table{{overflow-x:auto;font-variant-numeric:tabular-nums}}.month-table td:not(:first-child),.month-table th:not(:first-child){{text-align:right}}
+@media print{{.month-table{{overflow:visible}}.month-table table{{font-size:10pt}}thead{{display:table-header-group}}tr,h3{{break-inside:avoid}}h3{{break-after:avoid}}}}
 </style></head><body><main>
 <header><p class="tag">FACTORLAB · {report_kind}</p><h1>{html.escape(experiment.name)}</h1><p>报告由结构化研究结果自动生成，所有版本与参数均绑定到本次Run。价格口径：{price_basis_text}。</p></header>
 {demo_disclosure}
 <h2>一、研究摘要</h2><div class="grid"><div class="metric">有效观测<b>{int(result.get('coverage', 0))}</b></div><div class="metric">IC均值<b>{_fmt(result.get('ic_mean'))}</b></div><div class="metric">Rank IC<b>{_fmt(result.get('rank_ic_mean'))}</b></div><div class="metric">ICIR（未年化）<b>{_fmt(result.get('icir'))}</b></div><div class="metric">IC为正比例<b>{_fmt(result.get('ic_positive_ratio'), True)}</b></div><div class="metric">毛多空累计收益<b>{_fmt(result.get('long_short_total_return'), True)}</b></div><div class="metric">成本后多空累计收益<b>{_fmt(result.get('long_short_net_total_return'), True)}</b></div><div class="metric">单边成本假设<b>{_fmt(result.get('transaction_cost_bps'))} bps</b></div><div class="metric">多空日均毛收益<b>{_fmt(result.get('long_short_mean'), True)}</b></div><div class="metric">多空平均双边换手<b>{_fmt(result.get('long_short_turnover'), True)}</b></div><div class="metric">头部组换手率<b>{_fmt(result.get('top_group_turnover'), True)}</b></div></div>
+{_research_brief(result)}
 <h2>二、因子定义</h2><div class="meta-grid"><div class="meta"><small>因子</small><b>{html.escape(factor.name)}</b></div><div class="meta"><small>版本</small><b>{html.escape(factor.version)}</b></div><div class="meta"><small>公式</small><b>{html.escape(factor.formula)}</b></div><div class="meta"><small>检验时点</small><b>t日因子 → t+1日收益</b></div></div><p>{html.escape(factor.description)}</p>
 {component_rows}<h2>数据与复现信息</h2><div class="meta-grid"><div class="meta"><small>数据集</small><b>{html.escape(dataset.name)}</b></div><div class="meta"><small>数据版本</small><b>{html.escape(dataset.version)}</b></div><div class="meta"><small>数据校验和</small><b>{html.escape(dataset.checksum[:16])}…</b></div><div class="meta"><small>代码版本</small><b>{html.escape(experiment.code_version)}</b></div><div class="meta"><small>Run ID</small><b>{html.escape(run.id)}</b></div><div class="meta"><small>状态</small><b>success</b></div><div class="meta"><small>因子日期范围</small><b>{html.escape(str(sample.get('start_date') or '数据起点'))} 至 {html.escape(str(sample.get('end_date') or '数据终点'))}</b></div><div class="meta"><small>实际证券数量</small><b>{int(sample.get('resolved_symbol_count', dataset.symbol_count))}</b></div></div>
 <h2>四、研究参数</h2><pre>{parameters}</pre><p><b>预处理口径：</b>{html.escape(preprocessing_text)}</p>
+{_exposure_section(result)}
 <h2>五、分组结果</h2><p>全截面因子同值而跳过分组的日期：{int(result.get('group_skipped_constant_factor_days', 0))} 天；有效证券数少于目标分组数而跳过的日期：{int(result.get('group_skipped_insufficient_sample_days', 0))} 天。上述日期均不计入分组及多空收益；IC 可计算时仍保留。</p><table><thead><tr><th>因子分组</th><th>平均下一日收益</th><th>期末净值</th></tr></thead><tbody>{groups}</tbody></table>{coverage_section}{split_section}
 <h2>时间序列与分布图</h2><p>曲线使用本次 Run 保存的结构化序列；断点表示该日指标不可计算，不按零填补。</p>{ic_chart}{histogram_chart}{group_nav_chart}{nav_chart}{daily_series_detail}
 <h2>六、结构化结论草稿</h2><div class="risk"><p><b>{html.escape(conclusion['headline'])}</b></p><h3>证据</h3><ul>{conclusion_evidence}</ul><h3>限制</h3><ul>{conclusion_limits}</ul><h3>建议下一步</h3><ol>{conclusion_next}</ol><p>{html.escape(conclusion['disclaimer'])}</p></div>

@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.domain.factors import calculate_factor, get_factor
+from app.domain.neutralization import LABELS, check_exposures, paired_summary, prepare_signal
 from app.domain.prices import apply_price_basis
 from app.domain.composite import combine_factor_observations
 from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
@@ -115,6 +116,11 @@ def _filter_observations(observations: list[Observation], start_date: str | None
     return filtered
 
 
+def _research_name(title: str, parameters: dict) -> str:
+    control = LABELS[parameters.get("neutralization", "none")]
+    return f"{title} · {control}" if control else title
+
+
 def create_research_run(session: Session, parameters: dict, created_by_id: str | None = None) -> Run:
     parameters = _normalize_sample_parameters(parameters)
     transaction_cost_bps = float(parameters.get("transaction_cost_bps", 10))
@@ -142,6 +148,7 @@ def create_research_run(session: Session, parameters: dict, created_by_id: str |
         raise ValueError("historical bundle requires a dedicated research mode")
     _validate_dataset_price_basis(dataset, parameters["price_basis"], parameters.get("symbols"))
     available_columns = set(dataset.quality_report.get("columns", ("trade_date", "symbol", "close")))
+    check_exposures(parameters.get("neutralization", "none"), available_columns)
     missing_columns = sorted(set(definition.required_columns) - available_columns)
     if missing_columns:
         raise ValueError(f"dataset is missing factor columns: {', '.join(missing_columns)}")
@@ -151,7 +158,7 @@ def create_research_run(session: Session, parameters: dict, created_by_id: str |
     elif parameters.get("lookback") is None:
         parameters["lookback"] = definition.default_lookback
     experiment = Experiment(
-        name=f"{factor.name}示例研究",
+        name=_research_name(f"{factor.name}因子研究", parameters),
         dataset_version_id=dataset.id,
         factor_version_id=factor.id,
         parameters=parameters,
@@ -188,6 +195,7 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
         raise ValueError("historical bundle requires a dedicated research mode")
     _validate_dataset_price_basis(dataset, parameters["price_basis"], parameters.get("symbols"))
     available_columns = set(dataset.quality_report.get("columns", ("trade_date", "symbol", "close")))
+    check_exposures(parameters.get("neutralization", "none"), available_columns)
     missing_columns = sorted(set().union(*(set(item.required_columns) for item in definitions)) - available_columns)
     if missing_columns:
         raise ValueError(f"dataset is missing factor columns: {', '.join(missing_columns)}")
@@ -209,7 +217,7 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
         "components": components,
     }
     experiment = Experiment(
-        name=f"{len(components)}因子等权组合研究",
+        name=_research_name(f"{len(components)}因子等权组合研究", parameters),
         dataset_version_id=dataset.id,
         factor_version_id=composite_factor.id,
         parameters=stored_parameters,
@@ -533,11 +541,13 @@ def execute_research_run(session: Session, run_id: str) -> Run:
         run = _stop_if_cancelled(session, run_id)
         if run.status == RunStatus.CANCELLED:
             return run
+        observations, controls = prepare_signal(observations, rows, parameters, composite_diagnostics is not None)
+        prepared = bool(composite_diagnostics or controls)
         result = evaluate(
             observations,
             int(parameters["groups"]),
-            winsorize=False if composite_diagnostics else bool(parameters.get("winsorize", True)),
-            standardize=False if composite_diagnostics else bool(parameters.get("standardize", True)),
+            winsorize=False if prepared else bool(parameters.get("winsorize", True)),
+            standardize=False if prepared else bool(parameters.get("standardize", True)),
             mad_scale=float(parameters.get("mad_scale", 3.0)),
             transaction_cost_bps=float(parameters.get("transaction_cost_bps", 0)),
         )
@@ -550,13 +560,26 @@ def execute_research_run(session: Session, run_id: str) -> Run:
         if parameters.get("validation_start_date"):
             result["time_split"] = evaluate_time_split(
                 observations, parameters["validation_start_date"], groups=int(parameters["groups"]),
-                winsorize=False if composite_diagnostics else bool(parameters.get("winsorize", True)),
-                standardize=False if composite_diagnostics else bool(parameters.get("standardize", True)),
+                winsorize=False if prepared else bool(parameters.get("winsorize", True)),
+                standardize=False if prepared else bool(parameters.get("standardize", True)),
                 mad_scale=float(parameters.get("mad_scale", 3.0)),
             )
         if composite_diagnostics:
             result["composite"] = composite_diagnostics
             result["preprocessing"] = composite_diagnostics["component_preprocessing"]
+        if controls:
+            baseline, info = controls
+            raw = evaluate(baseline, int(parameters["groups"]), winsorize=False, standardize=False)
+            info.update(paired_summary(raw, result))
+            result["neutralization"] = info
+            result["preprocessing"] = {
+                **result["preprocessing"],
+                "winsorize": parameters.get("winsorize", True),
+                "standardize": parameters.get("standardize", True),
+                "method": "MAD" if parameters.get("winsorize", True) else "none",
+                "mad_scale": parameters.get("mad_scale", 3.0) if parameters.get("winsorize", True) else None,
+                "neutralization": info["mode"],
+            }
         result["sample"] = {
             "price_basis": price_basis,
             "start_date": parameters.get("start_date"),
