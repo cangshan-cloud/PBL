@@ -22,6 +22,8 @@ METRICS = (
     "long_short_total_return",
     "long_short_net_total_return",
     "top_group_turnover",
+    "net_max_drawdown", "net_annual_volatility", "net_sharpe",
+    "top_excess_return", "top_tracking_error", "top_information_ratio",
 )
 METRIC_LABELS = {
     "coverage": "有效观测",
@@ -32,6 +34,12 @@ METRIC_LABELS = {
     "long_short_total_return": "多空累计收益",
     "long_short_net_total_return": "成本后多空累计收益",
     "top_group_turnover": "头部组换手率",
+    "net_max_drawdown": "多空最大回撤（扣费后）",
+    "net_annual_volatility": "多空年化波动率（扣费后）",
+    "net_sharpe": "多空夏普比率（扣费后）",
+    "top_excess_return": "最高组累计超额（样本等权）",
+    "top_tracking_error": "最高组年化跟踪误差",
+    "top_information_ratio": "最高组信息比率",
 }
 DATASET_SOURCE_LABELS = {
     "bundled_demo": "内置演示数据",
@@ -96,6 +104,16 @@ def compare_runs(runs: Iterable[Run]) -> dict:
         group_dates = {str(item["date"]) for item in result.get("long_short_series", []) if item.get("date")}
         group_date_sets.append(group_dates)
         parameters = run.experiment.parameters
+        risk = result.get("portfolio_risk") or {}
+        net = risk.get("net") or {}
+        risk_metrics = {
+            "net_max_drawdown": net.get("max_drawdown"),
+            "net_annual_volatility": net.get("annual_volatility"),
+            "net_sharpe": net.get("sharpe"),
+            "top_excess_return": risk.get("excess_return"),
+            "top_tracking_error": risk.get("tracking_error"),
+            "top_information_ratio": risk.get("information_ratio"),
+        }
         split = result.get("time_split")
         split = split if isinstance(split, dict) else None
         validation = split.get("validation") if split else None
@@ -115,7 +133,7 @@ def compare_runs(runs: Iterable[Run]) -> dict:
                 "groups": parameters.get("groups"),
                 "transaction_cost_bps": result.get("transaction_cost_bps"),
                 "finished_at": run.finished_at,
-                "metrics": {key: _finite_metric(result.get(key)) for key in METRICS},
+                "metrics": {key: _finite_metric(risk_metrics.get(key, result.get(key))) for key in METRICS},
                 "ic_date_count": len(dates),
                 "group_date_count": len(group_dates),
                 "ic_start_date": min(dates) if dates else None,
@@ -508,7 +526,7 @@ def _export_number(value: object, key: str, signed: bool = False) -> str:
         return "—"
     if key == "coverage":
         return f"{value:+g}" if signed else f"{value:g}"
-    suffix = "%" if key in {"ic_positive_ratio", "long_short_total_return", "long_short_net_total_return", "top_group_turnover"} else ""
+    suffix = "%" if key in {"ic_positive_ratio", "long_short_total_return", "long_short_net_total_return", "top_group_turnover", "net_max_drawdown", "net_annual_volatility", "top_excess_return", "top_tracking_error"} else ""
     scaled = float(value) * 100 if suffix else float(value)
     precision = 2 if suffix else 4
     return f"{scaled:+.{precision}f}{suffix}" if signed else f"{scaled:.{precision}f}{suffix}"

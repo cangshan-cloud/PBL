@@ -63,6 +63,16 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
         "分组收益为毛收益；成本后多空收益使用固定成本假设，尚未模拟融资融券、涨跌停、停牌和成交容量约束。",
         "结果依赖数据版本、股票池、日期范围、复权方式和预处理参数，修改任一口径都可能改变结论。",
     ]
+    risk = result.get("portfolio_risk") or {}
+    if risk.get("days"):
+        net = risk["net"]
+        if net["status"] == "ok":
+            evidence.append(f"按 {risk['days']} 个可分组日计算，扣费后多空最大回撤 {_fmt(net['max_drawdown'], percent=True)}，"
+                            f"年化波动率 {_fmt(net['annual_volatility'], percent=True)}，夏普比率 {_fmt(net['sharpe'])}。")
+        else:
+            limitations.append("扣费后净值触及零或以下，无法按正常复利路径解读该组合。")
+        if risk["days"] < 60:
+            limitations.append("可分组日期少于 60 日，年化风险估计容易受短期波动影响。")
     if result.get("walk_forward"):
         plan = result["walk_forward"]
         evidence.insert(0, f"仅统计 {len(plan['folds'])} 段滚动样本外信号，训练窗 {plan['training_window']} 日。")

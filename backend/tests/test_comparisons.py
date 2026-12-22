@@ -242,6 +242,12 @@ class ComparisonTests(unittest.TestCase):
             self.assertFalse(result["comparable"])
             self.assertTrue(any("日期集合不同" in message for message in result["warnings"]))
             self.assertEqual(result["items"][0]["delta_from_baseline"]["ic_mean"], 0)
+            for metric in ("net_max_drawdown", "net_sharpe", "net_annual_volatility",
+                           "top_excess_return", "top_information_ratio", "top_tracking_error"):
+                self.assertIsNotNone(result["items"][0]["metrics"][metric])
+                self.assertEqual(result["items"][0]["delta_from_baseline"][metric], 0)
+                self.assertIn(metric + "_delta_from_baseline", comparison_csv(result).decode("utf-8-sig"))
+            self.assertIn("多空最大回撤", comparison_html(result))
             self.assertEqual(set(result["rankings"]["icir"]), {momentum.id, reversal.id})
 
             csv_content = comparison_csv(result)

@@ -29,3 +29,13 @@ test("long-short CSV escapes unexpected text without changing signed numbers", (
   assert.match(csv, /"'\+SUM\(1\),""quoted"""/);
   assert.match(csv, /,-0\.1,0\.9,0,0,-0\.1,0\.9,0\r\n/);
 });
+
+import { riskCsv } from "../src/risk-export.ts";
+
+test("risk export keeps missing values blank and preserves the exact matched returns", () => {
+  const csv = riskCsv("=run", [{date:"2024-07-01",net_return:-.05,net_drawdown:null,
+    top_return:.02,top_nav:1.02,top_drawdown:0,benchmark_return:.03,benchmark_nav:1.03,
+    benchmark_drawdown:0,active_return:-.01}]);
+  assert.ok(csv.startsWith("\uFEFFrun_id,date,net_return,net_drawdown,"));
+  assert.equal(csv.split("\r\n")[1], "'=run,2024-07-01,-0.05,,0.02,1.02,0,0.03,1.03,0,-0.01");
+});

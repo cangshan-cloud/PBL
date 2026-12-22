@@ -82,6 +82,19 @@ class ResearchResultConsistencyTests(unittest.TestCase):
         self.result = original
         self._write()
 
+    def test_portfolio_risk_rejects_changed_benchmark_drawdown_and_recovery(self):
+        days = [date(2024, 1, i) for i in range(1, 5)]
+        rows = [Observation(day, str(i), i, (i + 1) * r)
+                for day, r in zip(days, [.01, -.02, .03, .04]) for i in range(5)]
+        self.result = evaluate(rows, groups=3)
+        enrich_daily_coverage(self.result, days, dict.fromkeys(days, 5))
+        self._write()
+        self.assertEqual(verify_result_consistency(self.path)["group_dates"], 4)
+        for key, field in [("net", "sharpe"), ("top", "max_drawdown"), ("benchmark", "recovery")]:
+            self._reject(lambda r: r["portfolio_risk"][key].update({field: 99}), "portfolio_risk")
+        self._reject(lambda r: r["portfolio_risk"]["daily"][1].update(benchmark_return=.6), "portfolio_risk")
+        self._reject(lambda r: r["portfolio_risk"].update(tracking_error=.6), "portfolio_risk")
+
     def test_consistent_result(self):
         self.assertEqual(verify_result_consistency(self.path),
                          {"daily_dates": 4, "ic_dates": 2, "group_dates": 1,

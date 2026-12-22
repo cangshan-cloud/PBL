@@ -219,6 +219,43 @@ def _align_dated_chart_series(
     return dates, aligned
 
 
+def _risk_section(result: dict) -> str:
+    risk = result.get("portfolio_risk")
+    if not risk:
+        return ""
+    if not risk["days"]:
+        return "<h3>组合风险分析</h3><p>没有可分组日期，无法估计组合风险。</p>"
+    rows = []
+    for key, label in (("net", "多空 · 扣费后"), ("top", "最高组 · 毛收益"), ("benchmark", "样本等权 · 毛收益")):
+        item = risk[key]
+        rows.append(f"<tr><td>{label}</td><td>{_fmt(item['total_return'], True)}</td>"
+                    f"<td>{_fmt(item['max_drawdown'], True)}</td><td>{_fmt(item['annual_volatility'], True)}</td>"
+                    f"<td>{_fmt(item['sharpe'])}</td></tr>")
+    net = risk["net"]
+    detail = "多空净值未出现回撤。"
+    if net["status"] == "invalid_nav":
+        detail = "多空净值触及零或以下，停止展示该组合的风险估计。"
+    elif net["trough"]:
+        detail = (f"多空最大回撤从 {html.escape(net['peak'] or '期初净值 1')} 至 {html.escape(net['trough'])}，"
+                  + (f"{html.escape(net['recovery'])} 恢复前高。" if net["recovery"] else "截至期末仍未恢复前高。"))
+    known = tuple(p["date"] for p in result.get("daily_coverage", []))
+    dd = _align_dated_chart_series([("多空扣费后", risk["daily"], "net_drawdown", "#b35436"),
+                                    ("最高组", risk["daily"], "top_drawdown", "#176548")], known)
+    nav = _align_dated_chart_series([("最高组", risk["daily"], "top_nav", "#176548"),
+                                     ("样本等权", risk["daily"], "benchmark_nav", "#62789c")], known)
+    scope = "滚动样本外" if result.get("walk_forward") else "全区间"
+    return (f"<h3>组合风险分析 · {scope}</h3><p>共 {risk['days']} 个可分组信号日。以 252 日年化，"
+            "使用日收益样本标准差，无风险利率假设为零。少于两日不估算波动率，零波动时比率留空。</p>"
+            "<div class='month-table'><table><thead><tr><th>组合</th><th>累计收益</th><th>最大回撤</th>"
+            "<th>年化波动率</th><th>夏普比率</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+            f"<p>{detail}日期按信号日标记，跳过无法分组的日期。</p>"
+            f"<p>最高组累计超额 {_fmt(risk['excess_return'], True)}，年化跟踪误差 {_fmt(risk['tracking_error'], True)}，"
+            f"信息比率 {_fmt(risk['information_ratio'])}。超额为最高组与当日有效股票等权组合的累计毛收益之差，"
+            "基准未跟踪官方指数。跟踪误差与信息比率根据逐日收益差计算。</p>"
+            + _svg_chart("回撤曲线（小数）", *dd, baseline=0)
+            + _svg_chart("最高组与样本等权净值", *nav, baseline=1))
+
+
 def _daily_series_detail(result: dict) -> str:
     """Show saved chart values and known sample dates without filling gaps."""
     ic_by_date = {str(item["date"]): item for item in result.get("ic_series", [])}
@@ -547,6 +584,7 @@ body{{font-family:Inter,'PingFang SC','Microsoft YaHei',sans-serif;color:#173128
 {demo_disclosure}
 <h2>一、研究摘要</h2><div class="grid"><div class="metric">有效观测<b>{int(result.get('coverage', 0))}</b></div><div class="metric">IC均值<b>{_fmt(result.get('ic_mean'))}</b></div><div class="metric">Rank IC<b>{_fmt(result.get('rank_ic_mean'))}</b></div><div class="metric">ICIR（未年化）<b>{_fmt(result.get('icir'))}</b></div><div class="metric">IC为正比例<b>{_fmt(result.get('ic_positive_ratio'), True)}</b></div><div class="metric">毛多空累计收益<b>{_fmt(result.get('long_short_total_return'), True)}</b></div><div class="metric">成本后多空累计收益<b>{_fmt(result.get('long_short_net_total_return'), True)}</b></div><div class="metric">单边成本假设<b>{_fmt(result.get('transaction_cost_bps'))} bps</b></div><div class="metric">多空日均毛收益<b>{_fmt(result.get('long_short_mean'), True)}</b></div><div class="metric">多空平均双边换手<b>{_fmt(result.get('long_short_turnover'), True)}</b></div><div class="metric">头部组换手率<b>{_fmt(result.get('top_group_turnover'), True)}</b></div></div>
 {_research_brief(result)}
+{_risk_section(result)}
 <h2>二、因子定义</h2><div class="meta-grid"><div class="meta"><small>因子</small><b>{html.escape(factor.name)}</b></div><div class="meta"><small>版本</small><b>{html.escape(factor.version)}</b></div><div class="meta"><small>公式</small><b>{html.escape(factor.formula)}</b></div><div class="meta"><small>检验时点</small><b>t日因子 → t+1日收益</b></div></div><p>{html.escape(factor.description)}</p>
 {component_rows}<h2>数据与复现信息</h2><div class="meta-grid"><div class="meta"><small>数据集</small><b>{html.escape(dataset.name)}</b></div><div class="meta"><small>数据版本</small><b>{html.escape(dataset.version)}</b></div><div class="meta"><small>数据校验和</small><b>{html.escape(dataset.checksum[:16])}…</b></div><div class="meta"><small>代码版本</small><b>{html.escape(experiment.code_version)}</b></div><div class="meta"><small>Run ID</small><b>{html.escape(run.id)}</b></div><div class="meta"><small>状态</small><b>success</b></div><div class="meta"><small>因子日期范围</small><b>{html.escape(str(sample.get('start_date') or '数据起点'))} 至 {html.escape(str(sample.get('end_date') or '数据终点'))}</b></div><div class="meta"><small>实际证券数量</small><b>{int(sample.get('resolved_symbol_count', dataset.symbol_count))}</b></div></div>
 <h2>四、研究参数</h2><pre>{parameters}</pre><p><b>预处理口径：</b>{html.escape(preprocessing_text)}</p>

@@ -231,6 +231,79 @@ def verify_rolling_consistency(result: dict, params: dict) -> dict[str, int]:
     return {"rolling_folds": len(folds), "rolling_training_dates": len(history)}
 
 
+def _verify_portfolio_risk(risk, spread, daily, group_returns):
+    """Check the sample benchmark using exact quantile sizes and saved group NAVs."""
+    points, dates = _dated_rows(risk["daily"], "portfolio_risk.daily")
+    if dates != [r["date"] for r in spread] or risk["days"] != len(spread):
+        raise ValueError("portfolio_risk: dates or count differ")
+    if not spread:
+        if risk["status"] != "no_group_days":
+            raise ValueError("portfolio_risk: expected empty result")
+        return
+    if (risk["status"] != "ok" or risk["annualization"] != 252 or risk["risk_free_rate"] != 0
+            or risk["benchmark_method"] != "daily_equal_weight_eligible_gross"):
+        raise ValueError("portfolio_risk: unsupported methodology")
+    counts = {row["date"]: row["eligible_symbols"] for row in daily}
+    groups = len(group_returns)
+    for i, row in enumerate(points):
+        size = counts[row["date"]]
+        _close(row["net_return"], spread[i]["net_return"], "portfolio_risk.net_return")
+        returns = [group_returns[k][i] for k in range(1, groups + 1)]
+        if None not in returns:
+            edges = [(g * size + groups - 1) // groups for g in range(groups + 1)]
+            avg = math.fsum(v * (edges[g+1] - edges[g]) for g, v in enumerate(returns)) / size
+            _close(row["benchmark_return"], avg, "portfolio_risk.benchmark_return")
+            _close(row["top_return"], returns[-1], "portfolio_risk.top_return")
+        _close(row["active_return"], row["top_return"] - row["benchmark_return"], "portfolio_risk.active")
+
+    def check_stats(values, vol, ratio):
+        mean = fmean(values)
+        sigma = math.sqrt(math.fsum((x - mean) ** 2 for x in values) / (len(values) - 1)) if len(values) > 1 else None
+        sigma = 0. if sigma is not None and sigma <= 1e-15 else sigma
+        _optional_close(vol, sigma * math.sqrt(252) if sigma is not None else None, "portfolio_risk.volatility")
+        _optional_close(ratio, fmean(values) * math.sqrt(252) / sigma if sigma else None, "portfolio_risk.ratio")
+
+    for key in ("net", "top", "benchmark"):
+        item = risk[key]
+        values = [r[key + "_return"] for r in points]
+        nav = peak = 1.
+        minimum = 0.
+        high = start = low = recovery = None
+        underwater = 0
+        for r, value in zip(points, values):
+            nav *= 1 + value
+            if key != "net":
+                _close(r[key + "_nav"], nav, "portfolio_risk.nav")
+            if nav <= 0:
+                if (item["status"] != "invalid_nav" or any(v is not None for k, v in item.items() if k != "status")
+                        or any(p[key + "_drawdown"] is not None for p in points)):
+                    raise ValueError("portfolio_risk: invalid NAV path")
+                break
+            if item["status"] == "invalid_nav":
+                continue
+            if nav >= peak:
+                peak, high = nav, r["date"]
+                if low and not recovery:
+                    recovery = high
+            drawdown = nav / peak - 1
+            underwater += int(drawdown < 0)
+            _close(r[key + "_drawdown"], drawdown, "portfolio_risk.drawdown")
+            if drawdown < minimum:
+                minimum, start, low, recovery = drawdown, high, r["date"], None
+        else:
+            if (item["status"], item["peak"], item["trough"], item["recovery"], item["underwater_days"]) != (
+                    "ok", start, low, recovery, underwater):
+                raise ValueError("portfolio_risk: inconsistent peak or recovery")
+            _close(item["max_drawdown"], minimum, "portfolio_risk.max_drawdown")
+            _close(item["total_return"], nav - 1, "portfolio_risk.total_return")
+            check_stats(values, item["annual_volatility"], item["sharpe"])
+    if risk["top"]["status"] == risk["benchmark"]["status"] == "ok":
+        _close(risk["excess_return"], points[-1]["top_nav"] - points[-1]["benchmark_nav"], "portfolio_risk.excess")
+        check_stats([p["active_return"] for p in points], risk["tracking_error"], risk["information_ratio"])
+    elif any(risk[k] is not None for k in ("excess_return", "tracking_error", "information_ratio")):
+        raise ValueError("portfolio_risk: invalid relative risk")
+
+
 def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) -> dict[str, int]:
     bundle = load_verified_export(bundle_path, require_v2=require_v2)
     result = bundle["result"]
@@ -390,6 +463,8 @@ def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) ->
                "group_dates": len(expected_group_dates), "eligible_observations": eligible_total,
                "group_return_dates_checked": group_return_dates_checked,
                "histogram_ic_count": len(valid_ic)}
+    if "portfolio_risk" in result:
+        _verify_portfolio_risk(result["portfolio_risk"], long_short, daily, group_daily_returns)
     summary.update(_verify_component_ic_daily(result, daily))
     task = bundle.get("task")
     parameters = task.get("parameters") if isinstance(task, dict) else None

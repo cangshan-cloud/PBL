@@ -73,7 +73,9 @@ class ConclusionTests(unittest.TestCase):
             conclusion = build_run_conclusion(run)
             self.assertEqual(conclusion["run_id"], run.id)
             self.assertEqual(conclusion["method"]["type"], "deterministic_rule_template")
-            self.assertEqual(len(conclusion["evidence"]), 5)
+            self.assertEqual(len(conclusion["evidence"]), 6)
+            self.assertIn("扣费后多空最大回撤", conclusion["evidence"][-1])
+            self.assertIn("夏普比率", conclusion["evidence"][-1])
             self.assertTrue(any("合成演示数据" in item for item in conclusion["limitations"]))
             self.assertIn("必须由研究人员复核", conclusion["disclaimer"])
 

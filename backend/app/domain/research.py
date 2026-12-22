@@ -13,6 +13,8 @@ from datetime import date
 from math import fsum, isfinite, sqrt
 from statistics import fmean, median, pstdev
 
+from app.domain.portfolio_risk import portfolio_risk
+
 
 @dataclass(frozen=True)
 class PriceRow:
@@ -240,6 +242,7 @@ def evaluate(
     long_short_nav = 1.0
     long_short_net_nav = 1.0
     long_short_series: list[dict] = []
+    top_returns, benchmark_returns = [], []
     top_members: set[str] | None = None
     bottom_members: set[str] | None = None
     turnover_values: list[float] = []
@@ -294,6 +297,8 @@ def evaluate(
         if top_members is not None and current_top:
             turnover_values.append(top_turnover / 2)
         if 1 in daily_means and groups in daily_means:
+            top_returns.append(daily_means[groups])
+            benchmark_returns.append(fmean(returns))
             long_short_return = daily_means[groups] - daily_means[1]
             portfolio_turnover = top_turnover + bottom_turnover
             trading_cost = portfolio_turnover * transaction_cost_bps / 10_000
@@ -351,6 +356,7 @@ def evaluate(
         "transaction_cost_bps": transaction_cost_bps,
         "cost_model": "equal_weight_target_traded_notional_v1",
         "long_short_series": long_short_series,
+        "portfolio_risk": portfolio_risk(long_short_series, top_returns, benchmark_returns),
         "top_group_turnover": fmean(turnover_values) if turnover_values else None,
         "preprocessing": {
             "winsorize": winsorize,

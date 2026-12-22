@@ -248,3 +248,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .roster-changes{margin:14px 0;padding:14px;background:#f4f7f2;border-radius:8px;font-size:13px;overflow-wrap:anywhere}
 .roster-changes summary{cursor:pointer;color:#16563c;font-weight:650}
 .roster-changes>div{padding-top:12px;border-top:1px solid #d6e2dc}
+.portfolio-risk{padding:20px;margin:16px 0;min-width:0;max-width:100%;font-variant-numeric:tabular-nums}
+.portfolio-risk .section-title{flex-wrap:wrap;gap:12px}
+.portfolio-risk p:not(.eyebrow),.portfolio-risk small{line-height:1.7;color:#50675b;font-size:13px}
+.portfolio-risk small{display:block;font-size:12px}
+.risk-scroll{overflow-x:auto;margin:16px 0}
+.risk-scroll table{border-collapse:collapse;min-width:610px;width:100%;white-space:nowrap;font-size:13px}
+.risk-scroll th,.risk-scroll td{padding:12px 10px;border-bottom:1px solid #e2ebe5;text-align:right}
+.risk-scroll th:first-child{text-align:left}
+.risk-scroll thead{background:#f4f7f2;color:#496357}
+.risk-scroll tbody td:nth-child(3){color:#9d4229;font-weight:600}

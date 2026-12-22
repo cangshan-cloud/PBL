@@ -103,6 +103,8 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
     result = recompute_result(manifest_path, dataset["checksum_sha256"], groups, validation_start,
                               **({"rolling_params": parameters} if rolling else {}))
     saved = export["result"]
+    if "portfolio_risk" not in saved:  # Snapshots produced before risk analysis was introduced.
+        result.pop("portfolio_risk", None)
     if not _same_result(result, saved):
         changed = sorted(key for key in result.keys() | saved.keys()
                          if key not in result or key not in saved or not _same_result(result[key], saved[key]))

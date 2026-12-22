@@ -8,6 +8,7 @@
 
 | ID | 日期 | 类型／状态 | 内容 | 记录 | 对应位置 |
 | --- | --- | --- | --- | --- | --- |
+| CHG-20261223-001 | 2026-12-23 | feature / verified on Mac | 组合风险、最大回撤、夏普、波动率与等权样本超额检验 | [记录](changes/2026-12-23-001-portfolio-risk.md) | `backend/app/domain/portfolio_risk.py`、`frontend/src/RiskPanel.tsx`、风险校验和四模块验收记录 |
 | CHG-20261222-005 | 2026-12-22 | feature / verified on Mac | 沪深 300 历史动态池滚动训练、成分变更明细和逐股收益核对 | [记录](changes/2026-12-22-005-dynamic-hs300.md) | `backend/app/domain/historical_research.py`、`walk_forward.py`、`frontend/src/rolling-panel.tsx`、`tools/verify_dynamic_universe.py` 和四模块验收记录 |
 | CHG-20261222-004 | 2026-12-22 | feature / verified on Mac | 滚动 IC 加权、样本外验证、同样本等权对照与分段导出 | [记录](changes/2026-12-22-004-rolling-ic.md) | `backend/app/domain/walk_forward.py`、`runs.py`、`frontend/src/rolling-panel.tsx`、离线校验及四模块验收记录 |
 | CHG-20261222-003 | 2026-12-22 | feature / verified on Mac | 接入真实 A 股行业与日总市值，核对 10 股和全年 49 股样本、披露估值缺失与行业时点限制 | [记录](changes/2026-12-22-003-real-a-share-exposures.md) | `tools/fetch_a_share_exposures.py`、`backend/app/services/exposure_data.py`、`frontend/src/main.tsx`、四模块验收记录 |
