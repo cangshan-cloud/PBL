@@ -193,3 +193,17 @@ test("rolling composite fits and cutoff bind the result to its submitted configu
   }
   assert.equal(buildResearchConfiguration({...base, rollingIc: true}).key, buildResearchConfiguration(base).key);
 });
+
+test("historical rolling uses only sealed components, windows and the optional July boundary", () => {
+  const cfg = {...base, mode:"historical" as const, rollingIc:true, historicalSplitEnabled:true,
+    trainingWindow:116, rebalanceInterval:10, standardize:false, validationStart:"2030-01-01"};
+  assert.equal(validateResearchConfiguration(cfg), null);
+  assert.deepEqual(buildResearchConfiguration(cfg).parameters, {
+    dataset_version_id:"data-1", groups:5, weighting:"rolling_ic", training_window:116,
+    rebalance_interval:10, validation_start_date:"2024-07-01",
+  });
+  assert.ok(validateResearchConfiguration({...cfg, trainingWindow:117}));
+  assert.equal(validateResearchConfiguration({...cfg, trainingWindow:240, historicalSplitEnabled:false}), null);
+  assert.ok(validateResearchConfiguration({...cfg, rebalanceInterval:0}));
+  assert.equal(buildResearchConfiguration({...cfg, rollingIc:false}).parameters?.training_window, undefined);
+});

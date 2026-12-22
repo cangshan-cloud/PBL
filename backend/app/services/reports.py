@@ -85,6 +85,16 @@ def _rolling_table(plan):
     if not plan:
         return ""
     paired = plan["paired"]
+    universe = plan.get("universe")
+    roster = ""
+    if universe:
+        changes = "".join(
+            f"<li>{html.escape(change['date'])} 调入 {html.escape('、'.join(change['added']) or '无')}，"
+            f"调出 {html.escape('、'.join(change['removed']) or '无')}</li>" for change in universe["changes"])
+        roster = (f"<h3>沪深 300 动态股票池</h3><p>全年 {universe['roster_days']} 个成员日，"
+                  f"累计 {universe['unique_members']} 只成分，样本外有收益观测 {universe['oos_members']} 只。"
+                  "按信号日名单入池，次日调出仍按可用行情核算。下方历史排除审计覆盖全年。</p>"
+                  f"<ul>{changes}</ul>")
     rows = []
     for fold in plan["folds"]:
         weights = "<br>".join(f"{html.escape(k)} {_fmt(fold['mean_ic'][k])} / {_fmt(w, True)}"
@@ -93,7 +103,7 @@ def _rolling_table(plan):
                     f"<td>{fold['embargo']}</td><td>{fold['test_start']} 至 {fold['test_end']}</td>"
                     f"<td>{weights}</td><td>{_fmt(fold['ic_mean'])} / {_fmt(fold['rank_ic_mean'])}</td></tr>")
     return (
-        f"<h2>滚动样本外验证 · {len(rows)} 段</h2><p>下列汇总仅覆盖样本外信号。"
+        f"<h2>滚动样本外验证 · {len(rows)} 段</h2>{roster}<p>绩效汇总仅覆盖样本外信号。"
         f"每 {plan['rebalance_interval']} 个市场日重估一次，用此前 {plan['training_window']} 日共同有效的"
         "成分日 IC 均值除以各均值绝对值之和，保留正负号。每次隔离前一日，段内冻结权重。"
         "早期验证收益实现后可进入后续训练。反复调参会削弱验证独立性。</p>"

@@ -10,6 +10,10 @@ type Metrics = { ic: number | null; rank_ic: number | null };
 export type RollingPlan = {
   training_window: number; rebalance_interval: number; folds: Fold[];
   paired: { paired_days: number; before: Metrics; after: Metrics };
+  universe?: {
+    roster_days: number; unique_members: number; candidate_count: number; oos_members: number;
+    changes: {date: string; previous_date: string; added: string[]; removed: string[]}[];
+  };
   excluded_labels: number; equal_net_return: number | null; same_portfolio_dates: boolean;
 };
 
@@ -35,6 +39,13 @@ export function RollingPanel({plan, runId, factorName, net}: {
     <div className="section-title"><div><p className="eyebrow">WALK FORWARD</p>
       <h2>滚动样本外验证 · {folds.length} 段</h2></div>
       <button className="secondary" onClick={() => exportFolds(runId, folds)}>导出分段权重 CSV</button></div>
+    {plan.universe && <details className="roster-changes">
+      <summary>沪深 300 动态股票池 · 全年 {plan.universe.roster_days} 日 · {plan.universe.unique_members} 只证券 · {plan.universe.changes.length} 次名单变化</summary>
+      <p>全年候选 {plan.universe.candidate_count.toLocaleString()} 条，样本外有有效收益的证券共 {plan.universe.oos_members} 只。以当日历史名单为准，首日不计为调入。</p>
+      {plan.universe.changes.map(change => <div key={change.date}><b>{change.date} · 相对 {change.previous_date}</b>
+        <p>调入 {change.added.length} 只　{change.added.join("、")}</p>
+        <p>调出 {change.removed.length} 只　{change.removed.join("、")}</p></div>)}
+    </details>}
     <p>仅统计 {folds[0].test_start} 至 {folds[folds.length - 1].test_end} 的样本外信号。
       每 {plan.rebalance_interval} 日用过去 {plan.training_window} 日重估权重，隔离前一日，段内权重固定。</p>
     <div className="rolling-pairs">

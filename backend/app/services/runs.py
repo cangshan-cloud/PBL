@@ -15,7 +15,7 @@ from app.domain.composite import combine_factor_observations
 from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
 from app.domain.research import calendar_positions, evaluate
 from app.domain.research import Observation, PriceRow
-from app.domain.walk_forward import walk_forward, summarize
+from app.domain.walk_forward import historical_walk_forward, walk_forward, summarize
 from app.domain.time_split import evaluate_time_split
 from app.models import Artifact, DatasetVersion, Experiment, FactorVersion, Run, RunLog, RunStatus
 from app.services.catalog import ensure_composite_factor, ensure_demo_catalog, ensure_factor_catalog
@@ -173,6 +173,22 @@ def create_research_run(session: Session, parameters: dict, created_by_id: str |
     return get_run(session, run.id)
 
 
+def _weighting(parameters: dict, max_window: int = 252) -> tuple[str, bool]:
+    weighting = parameters.get("weighting", "equal")
+    if weighting not in ("equal", "rolling_ic"):
+        raise ValueError("不支持的组合权重")
+    rolling = weighting == "rolling_ic"
+    if rolling and not parameters.get("standardize", True):
+        raise ValueError("滚动 IC 加权需要开启标准化")
+    for field, default, low, high in (("training_window", 60, 20, max_window), ("rebalance_interval", 20, 1, 60)):
+        value = parameters.pop(field, default)
+        if rolling:
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f"{field} must be between {low} and {high}")
+            parameters[field] = value
+    return weighting, rolling
+
+
 def create_composite_run(session: Session, parameters: dict, created_by_id: str | None = None) -> Run:
     parameters = _normalize_sample_parameters(parameters)
     transaction_cost_bps = float(parameters.get("transaction_cost_bps", 10))
@@ -185,18 +201,7 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
         raise ValueError("select between two and six distinct factors")
     definitions = [get_factor(key) for key in factor_keys]
     factor_versions = {item.factor_key: item for item in ensure_factor_catalog(session)}
-    weighting = parameters.get("weighting", "equal")
-    if weighting not in ("equal", "rolling_ic"):
-        raise ValueError("不支持的组合权重")
-    rolling = weighting == "rolling_ic"
-    if rolling and not parameters.get("standardize", True):
-        raise ValueError("滚动 IC 加权需要开启标准化")
-    for field, default, low, high in (("training_window", 60, 20, 252), ("rebalance_interval", 20, 1, 60)):
-        value = parameters.pop(field, default)
-        if rolling:
-            if type(value) is not int or not low <= value <= high:
-                raise ValueError(f"{field} must be between {low} and {high}")
-            parameters[field] = value
+    weighting, rolling = _weighting(parameters)
     composite_factor = ensure_composite_factor(session, rolling)
     dataset_id = parameters.get("dataset_version_id")
     dataset = session.get(DatasetVersion, dataset_id) if dataset_id else demo_dataset
@@ -253,24 +258,29 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
     validation_start = parameters.get("validation_start_date")
     if validation_start is not None and validation_start != "2024-07-01":
         raise ValueError("historical validation_start_date must be 2024-07-01")
-    factor = ensure_composite_factor(session)
+    parameters = dict(parameters)
+    # 117 pre-July roster days minus the embargo, or 242 minus embargo and one test day.
+    weighting, rolling = _weighting(parameters, 116 if validation_start else 240)
+    factor = ensure_composite_factor(session, rolling)
     stored = {
         "mode": "historical_hs300_2024", "dataset_version_id": dataset.id,
         "groups": int(parameters.get("groups", 5)), "factors": list(FACTOR_WINDOWS),
-        "lookbacks": FACTOR_WINDOWS, "weighting": "equal", "price_basis": "source_close",
+        "lookbacks": FACTOR_WINDOWS, "weighting": weighting, "price_basis": "source_close",
         "components": [
-            {"key": key, "version": "1.0.0", "lookback": window, "weight": 0.25}
+            {"key": key, "version": "1.0.0", "lookback": window, "weight": None if rolling else 0.25}
             for key, window in FACTOR_WINDOWS.items()
         ],
         "winsorize": True, "standardize": True, "mad_scale": 3.0,
         "transaction_cost_bps": 10.0,
     }
+    if rolling:
+        stored.update(training_window=parameters["training_window"], rebalance_interval=parameters["rebalance_interval"])
     if not 2 <= stored["groups"] <= 10:
         raise ValueError("groups must be between 2 and 10")
     if validation_start is not None:
         stored["validation_start_date"] = validation_start
     experiment = Experiment(
-        name="2024沪深300历史四因子研究", dataset_version_id=dataset.id,
+        name="2024沪深300动态池滚动 IC 研究" if rolling else "2024沪深300历史四因子研究", dataset_version_id=dataset.id,
         factor_version_id=factor.id, parameters=stored,
         created_by_id=created_by_id, code_version=source_fingerprint(),
     )
@@ -477,27 +487,38 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 raise ValueError("historical research requires a published CSI 300 bundle")
             calendar, members, bars = load_historical_bundle(Path(dataset.storage_uri), dataset.checksum)
             add_run_log(session, run, "dataset_loaded", f"历史数据包校验通过：{len(calendar)}个市场日、{len(members)}个成员日")
+            rolling = parameters.get("weighting") == "rolling_ic"
             components = {}
             audit = {}
             for key in FACTOR_WINDOWS:
                 run = _stop_if_cancelled(session, run_id)
                 if run.status == RunStatus.CANCELLED:
                     return run
-                components[key], audit[key] = calculate_historical_observations(calendar, members, bars, key)
-            observations, diagnostics = combine_factor_observations(
-                components, {key: 0.25 for key in FACTOR_WINDOWS},
-            )
+                components[key], audit[key] = calculate_historical_observations(
+                    calendar, members, bars, key, include_unlabeled=rolling
+                )
+            if rolling:
+                observations, diagnostics, plan, base = historical_walk_forward(components, calendar, members, parameters)
+                add_run_log(session, run, "walk_forward", f"动态股票池完成 {len(plan['folds'])} 段样本外验证")
+            else:
+                observations, diagnostics = combine_factor_observations(
+                    components, {key: 0.25 for key in FACTOR_WINDOWS},
+                )
             add_run_log(session, run, "factor_calculated", f"四因子共同有效收益观测{len(observations)}条")
             run = _stop_if_cancelled(session, run_id)
             if run.status == RunStatus.CANCELLED:
                 return run
             result = evaluate(observations, int(parameters["groups"]), winsorize=False,
                               standardize=False, transaction_cost_bps=10.0)
-            enrich_daily_coverage(result, sorted(members), {day: len(codes) for day, codes in members.items()})
+            coverage_days = sorted(members)
+            if rolling:
+                summarize(plan, base, result)
+                coverage_days = [d for d in coverage_days if plan["folds"][0]["test_start"] <= str(d) <= plan["folds"][-1]["test_end"]]
+            enrich_daily_coverage(result, coverage_days, {day: len(codes) for day, codes in members.items()})
             result["composite"] = diagnostics
             result["preprocessing"] = diagnostics["component_preprocessing"]
             result["historical_audit"] = audit
-            if parameters.get("validation_start_date"):
+            if not rolling and parameters.get("validation_start_date"):
                 result["time_split"] = evaluate_time_split(
                     observations, parameters["validation_start_date"],
                     groups=int(parameters["groups"]), winsorize=False,

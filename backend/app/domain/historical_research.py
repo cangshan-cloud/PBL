@@ -142,7 +142,7 @@ def load_historical_bundle(manifest_path: Path, expected_checksum: str | None = 
 
 def calculate_historical_observations(
     calendar: list[date], members: dict[date, set[str]], bars: dict[str, dict[date, HistoricalBar]],
-    factor: str,
+    factor: str, *, include_unlabeled: bool = False,
 ) -> tuple[list[Observation], dict[str, object]]:
     """Signal eligibility uses t only; label always uses the next market day."""
     if factor not in FACTOR_WINDOWS:
@@ -214,6 +214,8 @@ def calculate_historical_observations(
                 elif following.volume is None or following.volume <= 0 or following.close is None or following.close <= 0:
                     label_reason = "label_no_valid_trade"
             if label_reason:
+                if include_unlabeled:
+                    observations.append(Observation(day, symbol, value, math.nan))
                 counts[label_reason] += 1
                 unlabeled_signals.append({"date": day.isoformat(), "symbol": symbol,
                                           "factor": value, "next_market_date": next_day.isoformat() if next_day else None,

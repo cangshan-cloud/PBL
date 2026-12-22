@@ -110,3 +110,27 @@ def summarize(plan, base, result):
     plan["same_portfolio_dates"] = ([x["date"] for x in base["long_short_series"]] ==
                                     [x["date"] for x in result["long_short_series"]])
     result["walk_forward"] = plan
+
+
+def historical_walk_forward(components, calendar, members, params):
+    """Fit on roster days only. The post-year calendar supplies the final label."""
+    dates = sorted(members)
+    if not dates or [day for day in calendar if dates[0] <= day <= dates[-1]] != dates:
+        raise ValueError("历史股票池缺少市场日成分，无法滚动训练")
+    if params.get("neutralization", "none") != "none":
+        raise ValueError("历史包缺少行业和市值暴露")
+    positions = {day: i for i, day in enumerate(calendar)}
+    scores, _, diagnostics, plan, base = walk_forward(
+        components, [], positions, {**params, "end_date": str(dates[-1])})
+    changes = []
+    for previous, day in zip(dates, dates[1:]):
+        added, removed = members[day] - members[previous], members[previous] - members[day]
+        if added or removed:
+            changes.append({"date": str(day), "previous_date": str(previous),
+                            "added": sorted(added), "removed": sorted(removed)})
+    plan["universe"] = {
+        "roster_days": len(dates), "unique_members": len(set.union(*members.values())),
+        "candidate_count": sum(map(len, members.values())), "changes": changes,
+        "oos_members": len({x.symbol for x in scores}),
+    }
+    return scores, diagnostics, plan, base

@@ -121,7 +121,7 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
         "method": {
             "type": "deterministic_rule_template",
             "version": "1.0.3" if split else "1.0.2",
-            "grade_basis": "validation_ic" if split else "full_range_ic",
+            "grade_basis": "rolling_oos_ic" if result.get("walk_forward") else "validation_ic" if split else "full_range_ic",
             "thresholds": {"weak_abs_ic_below": 0.02, "strong_abs_ic_from": 0.05, "stable_abs_icir_from": 1.0},
         },
         "disclaimer": "本草稿由固定规则生成，必须由研究人员复核；仅用于课程研究，不构成投资建议。",

@@ -117,6 +117,54 @@ class ApiJourneyTests(unittest.TestCase):
         for task, matched in zip(tasks, comparison["matched_validation_sample"]["items"]):
             self.assertAlmostEqual(matched["ic_mean"], task["result"]["time_split"]["validation"]["ic_mean"])
 
+    def test_historical_dynamic_rolling_members_and_labels(self):
+        headers = self.auth("researcher", "research12345")
+        days = [date(2024, 5, 1) + timedelta(days=i) for i in range(72)]
+        symbols = [f"sh.{i:06d}" for i in range(11)]
+        members = {day: set(symbols[:10] if day < days[63] else symbols[1:]) for day in days[20:-1]}
+        bars = {code: {d: HistoricalBar(100 + i * (j + 1) + (i % 3), 1 + j / 10, 100, "1", "0")
+                       for i, d in enumerate(days)} for j, code in enumerate(symbols)}
+        bars[symbols[2]][days[66]] = HistoricalBar(100, 2, 0, "0", "0")
+        with Session(self.engine) as session:
+            dataset = DatasetVersion(
+                dataset_key="hs300_2024", name="rolling fixture", version="rolling-fixture",
+                checksum="0" * 64, storage_uri="/unused/manifest.json", source_filename="manifest.json",
+                quality_report={"dataset_kind": "hs300_bundle_v1", "bundle_id": "rolling-fixture"}, status="published",
+            )
+            session.add(dataset)
+            session.commit()
+            params = {"dataset_version_id": dataset.id, "weighting": "rolling_ic", "training_window": 20,
+                      "rebalance_interval": 4, "validation_start_date": "2024-07-01"}
+        route = "/api/v1/research/historical-tasks"
+        for changes, status in [({"training_window":117}, 400), ({"training_window":241}, 422),
+                                ({"neutralization":"size"}, 422), ({"rebalance_interval":0}, 422)]:
+            self.assertEqual(self.client.post(route, headers=headers, json={**params, **changes}).status_code, status)
+        with patch("app.services.runs.load_historical_bundle", return_value=(days, members, bars)):
+            response = self.client.post(route, headers=headers, json=params)
+        self.assertEqual(response.status_code, 201, response.text[:200])
+        task = response.json()
+        self.assertEqual(task["status"], "success", task.get("error_summary"))
+        result = task["result"]
+        plan = result["walk_forward"]
+        self.assertEqual(plan["universe"]["changes"], [{"date": str(days[63]), "previous_date": str(days[62]),
+                         "added":[symbols[-1]], "removed":[symbols[0]]}])
+        self.assertEqual(plan["universe"]["unique_members"], 11)
+        self.assertEqual(plan["universe"]["oos_members"], 11)
+        self.assertEqual(plan["excluded_labels"], 1)
+        self.assertEqual([f["test_days"] for f in plan["folds"]], [4, 4, 2])
+        self.assertEqual(result["candidate_coverage"], 100)
+        self.assertEqual(result["daily_coverage"][1]["eligible_symbols"], 10)
+        self.assertEqual(result["daily_coverage"][2]["eligible_symbols"], 10)
+        self.assertEqual(result["daily_coverage"][-1]["date"], str(days[-2]))
+        self.assertEqual(result["historical_audit"]["momentum_20d"]["totals"]["candidate_count"], 510)
+        self.assertNotIn("time_split", result)
+        uid = task["id"]
+        html = self.client.get(f"/api/v1/reports/{uid}/delivery", headers=headers).text
+        self.assertIn("沪深 300 动态股票池", html)
+        self.assertIn(symbols[-1], html)
+        conclusion = self.client.get(f"/api/v1/research/tasks/{uid}/conclusion", headers=headers)
+        self.assertEqual(conclusion.json()["method"]["grade_basis"], "rolling_oos_ic")
+
     def test_historical_fixed_split_survives_task_report_and_conclusion(self):
         researcher = self.auth("researcher", "research12345")
         days = [date(2024, 6, 1) + timedelta(days=index) for index in range(45)]

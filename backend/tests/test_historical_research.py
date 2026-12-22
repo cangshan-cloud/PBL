@@ -21,6 +21,18 @@ class HistoricalResearchTests(unittest.TestCase):
         self.members = {self.days[20]: {"A"}, self.days[21]: {"A"}}
         self.bars = {"A": {day: bar(100 + index) for index, day in enumerate(self.days)}}
 
+    def test_raw_dynamic_check_distinguishes_exit_missing_and_extra_labels(self):
+        from tools.verify_dynamic_universe import check_day
+        days = list(range(23))
+        prices = {s: {d: {"tradestatus": "1", "isST": "0", "close": str(100 + d),
+                          "volume": "1", "turn": "0"} for d in days} for s in ("A", "B")}
+        prices["B"][21]["tradestatus"] = "0"
+        check_day(days, 20, {"A", "B"}, prices, {"A": 121/120 - 1})
+        for invalid in ({}, {"A": 0.}, {"A": 121/120 - 1, "B": 122/120 - 1},
+                        {"A": 121/120 - 1, "C": 0.}):
+            with self.assertRaises(ValueError):
+                check_day(days, 20, {"A", "B"}, prices, invalid)
+
     def test_warmup_and_next_market_day(self):
         observations, audit = calculate_historical_observations(self.days, self.members, self.bars, "momentum_20d")
         self.assertEqual([item.trade_date for item in observations], self.days[20:22])

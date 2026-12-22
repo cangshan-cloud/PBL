@@ -18,28 +18,37 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.domain.composite import combine_factor_observations
 from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
 from app.domain.research import evaluate
+from app.domain.walk_forward import historical_walk_forward, summarize
 from app.domain.time_split import evaluate_time_split
 from app.services.coverage import enrich_daily_coverage
 from tools.verify_reproducibility_export import load_verified_export
 
 
 def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
-                     validation_start_date: str | None = None) -> dict:
+                     validation_start_date: str | None = None, rolling_params: dict | None = None) -> dict:
     calendar, members, bars = load_historical_bundle(manifest_path, manifest_checksum)
     components = {}
     audit = {}
     for key in FACTOR_WINDOWS:
-        components[key], audit[key] = calculate_historical_observations(calendar, members, bars, key)
-    observations, diagnostics = combine_factor_observations(
-        components, {key: 0.25 for key in FACTOR_WINDOWS},
-    )
+        components[key], audit[key] = calculate_historical_observations(
+            calendar, members, bars, key, include_unlabeled=bool(rolling_params))
+    if rolling_params:
+        observations, diagnostics, plan, base = historical_walk_forward(components, calendar, members, rolling_params)
+    else:
+        observations, diagnostics = combine_factor_observations(
+            components, {key: 0.25 for key in FACTOR_WINDOWS},
+        )
     result = evaluate(observations, groups, winsorize=False,
                       standardize=False, transaction_cost_bps=10.0)
-    enrich_daily_coverage(result, sorted(members), {day: len(codes) for day, codes in members.items()})
+    days = sorted(members)
+    if rolling_params:
+        summarize(plan, base, result)
+        days = [d for d in days if plan["folds"][0]["test_start"] <= str(d) <= plan["folds"][-1]["test_end"]]
+    enrich_daily_coverage(result, days, {day: len(codes) for day, codes in members.items()})
     result["composite"] = diagnostics
     result["preprocessing"] = diagnostics["component_preprocessing"]
     result["historical_audit"] = audit
-    if validation_start_date:
+    if validation_start_date and not rolling_params:
         result["time_split"] = evaluate_time_split(
             observations, validation_start_date, groups=groups,
             winsorize=False, standardize=False, mad_scale=3.0,
@@ -66,8 +75,9 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
     task, dataset = export["task"], export["dataset"]
     parameters = task["parameters"]
     groups = parameters["groups"]
+    rolling = parameters.get("weighting") == "rolling_ic"
     expected_components = [
-        {"key": key, "version": "1.0.0", "lookback": window, "weight": 0.25}
+        {"key": key, "version": "1.0.0", "lookback": window, "weight": None if rolling else 0.25}
         for key, window in FACTOR_WINDOWS.items()
     ]
     validation_start = parameters.get("validation_start_date")
@@ -78,13 +88,20 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         "components": expected_components, "winsorize": True,
         "standardize": True, "mad_scale": 3.0, "transaction_cost_bps": 10.0,
     }
+    if rolling:
+        window, step = parameters.get("training_window"), parameters.get("rebalance_interval")
+        if (type(window) is not int or not 20 <= window <= (116 if validation_start else 240)
+                or type(step) is not int or not 1 <= step <= 60):
+            raise ValueError("unsupported historical rolling configuration")
+        expected_parameters.update(weighting="rolling_ic", training_window=window, rebalance_interval=step)
     if validation_start is not None:
         expected_parameters["validation_start_date"] = "2024-07-01"
     if (task["status"] != "success" or task["dataset_version_id"] != dataset["id"] or
             type(groups) is not int or not 2 <= groups <= 10 or
             parameters != expected_parameters):
         raise ValueError("unsupported historical task configuration")
-    result = recompute_result(manifest_path, dataset["checksum_sha256"], groups, validation_start)
+    result = recompute_result(manifest_path, dataset["checksum_sha256"], groups, validation_start,
+                              **({"rolling_params": parameters} if rolling else {}))
     saved = export["result"]
     if not _same_result(result, saved):
         changed = sorted(key for key in result.keys() | saved.keys()
