@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterReports, reportListHint, selectVisibleReport } from "../src/report-list.ts";
+import { bindReportNavigation, filterReports, reportListHint, selectVisibleReport } from "../src/report-list.ts";
 
 test("report list distinguishes initial loading from an empty archive", () => {
   assert.equal(reportListHint(0, true), "正在刷新研究报告…");
@@ -35,4 +35,19 @@ test("full Run query disambiguates same-name reports and cannot fall back to ano
   ];
   assert.equal(selectVisibleReport(filterReports(sameName, "run-222"), "run-222")?.run_id, "run-222");
   assert.equal(selectVisibleReport(filterReports(sameName, "run-333"), "run-333"), undefined);
+});
+
+test("srcdoc links scroll within the selected report and cannot navigate the host", () => {
+  let prevented = 0, scrolled = 0;
+  const link = {getAttribute: () => "#account", onclick: null as null | ((e: Event) => void)};
+  const doc = {
+    querySelectorAll: () => [link],
+    getElementById: (id:string) => id === "account" ? {scrollIntoView: () => scrolled++} : null
+  };
+  bindReportNavigation(doc as unknown as Document);
+  const event = {preventDefault: () => prevented++} as unknown as Event;
+  link.onclick!(event);
+  link.getAttribute = () => "#missing";
+  link.onclick!(event);
+  assert.deepEqual([prevented, scrolled], [2, 1]);
 });

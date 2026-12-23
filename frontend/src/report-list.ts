@@ -16,3 +16,17 @@ export function filterReports<T extends SearchableReport>(reports: readonly T[],
 export function selectVisibleReport<T extends SearchableReport>(reports: readonly T[], selectedRunId: string): T | undefined {
   return reports.find(report => report.run_id === selectedRunId) ?? reports[0];
 }
+
+// srcdoc resolves "#section" against the host page. Keep navigation inside
+// the preview without granting scripts to the archived HTML.
+export function bindReportNavigation(doc: Document | null): void {
+  if (!doc) return;
+  for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) {
+    link.onclick = event => {
+      event.preventDefault();
+      const id = link.getAttribute("href")?.slice(1);
+      const target = id && doc.getElementById(id);
+      if (target) target.scrollIntoView({ block: "start" });
+    };
+  }
+}

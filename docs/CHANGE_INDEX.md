@@ -8,6 +8,7 @@
 
 | ID | 日期 | 类型／状态 | 内容 | 记录 | 对应位置 |
 | --- | --- | --- | --- | --- | --- |
+| CHG-20261224-001 | 2026-12-24 | fix / verified on Mac | HTML 站内目录与长标题修复、收尾范围复核 | [记录](changes/2026-12-24-001-report-preview.md) | frontend/src/report-list.ts、frontend/src/layout.css、四模块验收 |
 | CHG-20261223-011 | 2026-12-23 | release / verified on Mac | V1.0 课程版冻结、HTML 研究报告与最终汇总 | [记录](changes/2026-12-23-011-final.md) | backend/app/services/reports.py、docs/FINAL_REPORT.md、四模块验收 |
 | CHG-20261223-010 | 2026-12-23 | feature / verified on Mac | 滚动动态因子筛选与逐段复算 | [记录](changes/2026-12-23-010-dynamic-screen.md) | backend/app/domain/screening.py、frontend/src/rolling-panel.tsx、四模块验收 |
 | CHG-20261223-009 | 2026-12-23 | feature / verified on Mac | 训练期因子筛选、样本外逐项剔除和候选对照 | [记录](changes/2026-12-23-009-screening.md) | backend/app/domain/screening.py、frontend/src/ScreeningPanel.tsx、四模块验收 |

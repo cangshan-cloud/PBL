@@ -150,6 +150,9 @@ main > header > button { flex: 0 0 auto; }
 .run-logs { min-width: 0; }
 
 .report-layout { grid-template-columns: minmax(240px, 280px) minmax(0, 1fr); }
+.report-list { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.report-list button { min-width: 0; grid-template-columns: minmax(0, 1fr); white-space: normal; overflow-wrap: anywhere; }
+.report-list button > * { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .report-detail { min-width: 0; display: grid; gap: 12px; }
 .report-identity { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto; align-items: center; gap: 12px; padding: 14px 18px; }
 .report-identity > div { min-width: 0; display: grid; gap: 4px; }
