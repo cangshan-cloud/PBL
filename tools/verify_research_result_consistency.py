@@ -381,6 +381,62 @@ def _verify_portfolio_risk(risk, spread, daily, group_returns):
         raise ValueError("portfolio_risk: invalid relative risk")
 
 
+def verify_execution(sim, config, dates):
+    """Reconcile the exported cash ledger independently of the matching engine."""
+    if sim["config"] != config or [p["date"] for p in sim["daily"]] != dates or not dates:
+        raise ValueError("execution: configuration or calendar mismatch")
+    initial = cash = peak = config["capital"] * 100
+    worst = 0.
+    totals = dict(commission=0, stamp=0, slippage=0)
+    fills = 0
+    cursor = 0
+    orders = sim["orders"]
+    for point in sim["daily"]:
+        day = point["date"]
+        cash += round(_number(point["adjustment_cash"], "adjustment") * 100)
+        bought = False
+        while cursor < len(orders) and orders[cursor]["date"] == day:
+            item = orders[cursor]
+            cursor += 1
+            sell = item["side"] == "卖出"
+            q = _integer(item["filled"], "filled")
+            if (item["side"] not in ("买入", "卖出") or (sell and bought)
+                    or item["signal_date"] not in dates or item["signal_date"] >= day
+                    or q > _integer(item["requested"], "requested")):
+                raise ValueError("execution: invalid order sequence or size")
+            bought |= not sell
+            fills += int(q > 0)
+            gross = round(_number(item["open"], "open") * 100) * q if q else 0
+            _close(item["amount"], gross / 100, "amount")
+            cash += gross if sell else -gross
+            for key in totals:
+                rate = config[key + "_bps"]
+                cents = (gross * rate + 5000) // 10000
+                if key == "commission" and q and rate:
+                    cents = max(500, cents)
+                if key == "stamp" and not sell:
+                    cents = 0
+                _close(item[key], cents / 100, key)
+                totals[key] += cents
+                cash -= cents
+            if cash < 0:
+                raise ValueError("execution: negative cash")
+        _close(point["cash"], cash / 100, "cash")
+        equity = cash + round(_number(point["market_value"], "market_value") * 100)
+        _close(point["equity"], equity / 100, "equity")
+        peak = max(equity, peak)
+        worst = min(worst, equity / peak - 1)
+        _close(point["drawdown"], equity / peak - 1, "drawdown")
+    if cursor != len(orders) or fills != sim["filled_orders"]:
+        raise ValueError("execution: unmatched orders")
+    for key, cents in totals.items():
+        _close(sim[key], cents / 100, key)
+    _close(point["market_value"], sum(h["shares"] * h["close"] for h in sim["holdings"]), "holdings")
+    _close(sim["max_drawdown"], worst, "max_drawdown")
+    _close(sim["total_return"], equity / initial - 1, "total_return")
+    return {"execution_days": len(dates), "execution_orders": cursor, "execution_fills": fills}
+
+
 def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) -> dict[str, int]:
     bundle = load_verified_export(bundle_path, require_v2=require_v2)
     result = bundle["result"]
@@ -545,6 +601,8 @@ def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) ->
     summary.update(_verify_component_ic_daily(result, daily))
     task = bundle.get("task")
     parameters = task.get("parameters") if isinstance(task, dict) else None
+    if "execution" in result or (parameters or {}).get("execution") is not None:
+        summary.update(verify_execution(result["execution"], parameters["execution"], [x["date"] for x in daily]))
     declared_cutoff = parameters.get("validation_start_date") if isinstance(parameters, dict) else None
     if "walk_forward" in result or (parameters or {}).get("weighting") in ("rolling_ic", "rolling_icir", "optimized"):
         summary.update(verify_rolling_consistency(result, parameters or {}))

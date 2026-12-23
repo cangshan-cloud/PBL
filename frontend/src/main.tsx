@@ -22,6 +22,8 @@ import { ComponentIcTable, type ComponentIcRow } from "./ComponentIcTable";
 import { filterTasks, type TaskStatusFilter } from "./task-filter";
 import { startReportPolling, startTaskPolling } from "./task-refresh";
 import { forSelectedId, type SelectedResource } from "./selected-resource";
+import { ExecutionPanel, type ExecutionResult } from "./ExecutionPanel";
+import { executionDefaults, executionFields } from "./research-config";
 import { RiskPanel } from "./RiskPanel";
 import type { PortfolioRisk } from "./risk-export";
 import { RollingPanel, type RollingPlan } from "./rolling-panel";
@@ -37,7 +39,7 @@ type ExposureSummary = {
   daily: { residual_df: number; zero_residual: boolean; singleton_count: number }[];
 };
 type HistoricalExposures = { matched_rows: number; member_rows: number; industry_count: number; excluded_by_symbol: Record<string, number>; notice: string };
-type Result = { historical_exposures?: HistoricalExposures; portfolio_risk?: PortfolioRisk; walk_forward?: RollingPlan; neutralization?: ExposureSummary; coverage: number; candidate_coverage?: number; coverage_ratio?: number | null; zero_observation_days?: number; daily_coverage?: { date: string; candidate_symbols?: number; eligible_symbols: number; excluded_symbols?: number; coverage_ratio?: number | null; ic_status: string; group_status: string }[]; time_split?: { validation_start_date: string; embargo_signal_date: string; research: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null }; validation: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null } }; ic_mean: number | null; ic_std: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null; long_short_mean: number | null; long_short_total_return: number | null; long_short_net_total_return: number | null; long_short_turnover: number | null; transaction_cost_bps: number; top_group_turnover: number | null; group_skipped_constant_factor_days?: number; group_skipped_insufficient_sample_days?: number; ic_series: { date: string; ic: number | null; rank_ic: number | null }[]; ic_histogram?: { lower: number; upper: number; count: number }[]; group_nav: { group: number; points: { date: string; nav: number }[] }[]; long_short_series: { date: string; return: number; nav: number; turnover: number; cost: number; net_return: number; net_nav: number }[]; group_returns: { group: number; mean_return: number }[]; composite?: CompositeResult; historical_audit?: HistoricalAudit };
+type Result = { execution?: ExecutionResult; historical_exposures?: HistoricalExposures; portfolio_risk?: PortfolioRisk; walk_forward?: RollingPlan; neutralization?: ExposureSummary; coverage: number; candidate_coverage?: number; coverage_ratio?: number | null; zero_observation_days?: number; daily_coverage?: { date: string; candidate_symbols?: number; eligible_symbols: number; excluded_symbols?: number; coverage_ratio?: number | null; ic_status: string; group_status: string }[]; time_split?: { validation_start_date: string; embargo_signal_date: string; research: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null }; validation: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null } }; ic_mean: number | null; ic_std: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null; long_short_mean: number | null; long_short_total_return: number | null; long_short_net_total_return: number | null; long_short_turnover: number | null; transaction_cost_bps: number; top_group_turnover: number | null; group_skipped_constant_factor_days?: number; group_skipped_insufficient_sample_days?: number; ic_series: { date: string; ic: number | null; rank_ic: number | null }[]; ic_histogram?: { lower: number; upper: number; count: number }[]; group_nav: { group: number; points: { date: string; nav: number }[] }[]; long_short_series: { date: string; return: number; nav: number; turnover: number; cost: number; net_return: number; net_nav: number }[]; group_returns: { group: number; mean_return: number }[]; composite?: CompositeResult; historical_audit?: HistoricalAudit };
 type Task = { id: string; experiment_id?: string; experiment_name?: string; status: string; progress?: number; result?: Result; error_summary?: string; queued_at?: string; started_at?: string | null; finished_at?: string | null; cancellation_requested_at?: string | null; parameters?: Record<string, unknown>; dataset_version_id?: string; dataset_version?: string; factor_version_id?: string; factor_version?: string; code_version?: string };
 type RunLog = { id: string; level: string; event: string; message: string; created_at: string };
 type QualityReport = { historical_exposures?: HistoricalExposures; market_exposures?: MarketExposures; valid?: boolean; dataset_kind?: string; bundle_id?: string; verified_files?: number; member_trading_days?: number; columns?: string[]; missing_counts?: Record<string, number>; missing_adj_factor_by_symbol?: Record<string, number>; completeness?: Record<string, number>; numeric_summary?: Record<string, { count: number; min: number; max: number; mean: number }>; inferred_market_date_count?: number; weekend_date_count?: number; weekend_row_count?: number; announced_closure_calendar_version?: string; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[]; internal_calendar_gap_count?: number; symbols_with_internal_calendar_gaps?: number; adapter_report?: { source_adjustment_flags?: unknown; source_sha256?: string } };
@@ -257,7 +259,7 @@ function ExposureAudit({ audit }: { audit: MarketExposures }) {
 function HistoricalCoverage({ data }: { data: HistoricalExposures }) {
   const missing = Object.entries(data.excluded_by_symbol);
   return <div className="notice">全年成分日估值匹配 {data.matched_rows.toLocaleString()} / {data.member_rows.toLocaleString()}，涉及 {data.industry_count} 个行业。
-    {missing.length > 0 && <>启用中性化时排除 {missing.map(([code, days]) => code + "（" + days + " 日）").join("、")}。</>}
+    {missing.length > 0 && <>中性化或交易模拟排除 {missing.map(([code, days]) => code + "（" + days + " 日）").join("、")}。</>}
     {data.notice}</div>;
 }
 
@@ -325,6 +327,8 @@ function App() {
   const [sampleStart, setSampleStart] = React.useState("");
   const [sampleEnd, setSampleEnd] = React.useState("");
   const [validationStart, setValidationStart] = React.useState("");
+  const [simulateTrades, setSimulateTrades] = React.useState(false);
+  const [execution, setExecution] = React.useState(executionDefaults);
   const [historicalNeutralization, setHistoricalNeutralization] = React.useState<Neutralization>("none");
   const [historicalSplitEnabled, setHistoricalSplitEnabled] = React.useState(false);
   const [sampleSymbols, setSampleSymbols] = React.useState("");
@@ -412,6 +416,7 @@ function App() {
     sampleEnd,
     validationStart,
     historicalSplitEnabled,
+    execution: simulateTrades && selected?.quality_report.historical_exposures ? execution : undefined,
     historicalNeutralization: selected?.quality_report.historical_exposures ? historicalNeutralization : "none",
     hasHistoricalExposures: Boolean(selected?.quality_report.historical_exposures),
     sampleSymbols,
@@ -901,7 +906,7 @@ function App() {
           <small>设为 0 关闭对应惩罚。持仓惩罚依据训练期单因子双边换手估计，不能保证样本外换手下降。</small>
         </div>}
       </section>}
-      {researchMode === "historical" ? <><section className="config card"><div><label htmlFor="historical-dataset">历史数据包</label><select id="historical-dataset" value={selected?.id ?? ""} onChange={event => { setSelectedDataset(event.target.value); setHistoricalNeutralization("none"); }}>{eligibleDatasets.map(item => <option key={item.id} value={item.id}>{item.name} · {item.version}</option>)}</select></div>
+      {researchMode === "historical" ? <><section className="config card"><div><label htmlFor="historical-dataset">历史数据包</label><select id="historical-dataset" value={selected?.id ?? ""} onChange={event => { setSelectedDataset(event.target.value); setHistoricalNeutralization("none"); setSimulateTrades(false); }}>{eligibleDatasets.map(item => <option key={item.id} value={item.id}>{item.name} · {item.version}</option>)}</select></div>
         <div><label htmlFor="historical-neutralization">组合得分中性化</label>
           <select id="historical-neutralization" disabled={!selected?.quality_report.historical_exposures}
             value={selected?.quality_report.historical_exposures ? historicalNeutralization : "none"}
@@ -910,6 +915,23 @@ function App() {
           </select>
           {!selected?.quality_report.historical_exposures && <small>请选择含行业市值的历史包。</small>}
         </div><div><label>因子组合</label><strong>动量20日 · 反转5日 · 波动率20日 · 换手率20日</strong></div><div><label>研究期间</label><strong>2024 年；按日历史成分</strong></div><div><label htmlFor="groups">分组数量</label><input id="groups" type="number" min="2" max="10" value={groups} onChange={event => setGroups(Number(event.target.value))} /></div><div><label htmlFor="historical-split">{rolling ? "固定样本外起点" : "研究期／验证期 IC"}</label><input id="historical-split" type="checkbox" checked={historicalSplitEnabled} onChange={event => setHistoricalSplitEnabled(event.target.checked)} /><small>{rolling ? "勾选后从 2024-07-01 开始，否则满训练窗并隔离 1 日后开始。仅汇总样本外表现。" : "可选：固定从 2024-07-01 开始验证，隔离此前最近一个信号日；不改变全年分组和多空结果。"}</small></div></section>
+      <section className="card portfolio-risk">
+        <div className="section-title"><h2>次日开盘交易回测</h2>
+          <label><input type="checkbox" id="simulate-trades" disabled={!selected?.quality_report.historical_exposures}
+            checked={simulateTrades && !!selected?.quality_report.historical_exposures} onChange={e => setSimulateTrades(e.target.checked)} /> 启用交易模拟</label>
+        </div>
+        <p>{selected?.quality_report.historical_exposures
+          ? "独立做多账户，收盘选股，次日开盘先卖后买。滚动策略仅模拟样本外，等权策略模拟全年。"
+          : "请选择含行业市值的增强包，以还原未复权价格。"}</p>
+        {simulateTrades && selected?.quality_report.historical_exposures && <>
+          <div className="config">{executionFields.map(([key, label, min, max]) => <div key={key}>
+            <label htmlFor={"trade-" + key}>{label}</label>
+            <input id={"trade-" + key} type="number" min={min} max={max} value={Number.isNaN(execution[key]) ? "" : execution[key]}
+              onChange={e => setExecution({...execution, [key]: e.target.valueAsNumber})} />
+          </div>)}</div>
+          <small>1 bps = 0.01%。非零佣金每笔最低 5 元，费率为模拟假设。缺少未复权价格的股票不进入交易账户。</small>
+        </>}
+      </section>
       {selected?.quality_report.historical_exposures && <HistoricalCoverage data={selected.quality_report.historical_exposures} />}
       <div className="notice">{rolling ? "按信号日成分滚动训练，次日调出仍核算有效收益" : "固定等权"}、原始数据包价格、MAD 去极值、Z-score 与单边 10 bps 成本假设。结果只是条件研究检验，不代表实际可成交回测。{!selected && " 尚无已发布历史包，请先到数据集页面注册并发布。"}</div></> : <>
       <section className="price-basis card"><label htmlFor="price-basis">价格口径</label><select id="price-basis" value={priceBasis} onChange={event => setPriceBasis(event.target.value as "source_close" | "factor_adjusted")}><option value="source_close">使用导入的 close</option><option value="factor_adjusted">close × adj_factor</option></select><small>若导入价格已经复权，请使用原始导入价格；选择因子调整时，每行必须有正数 adj_factor。</small></section>
@@ -934,6 +956,7 @@ function App() {
       <section className="preprocess card"><strong>截面预处理</strong><label><input type="checkbox" checked={winsorize} onChange={event => setWinsorize(event.target.checked)} /> MAD 3倍去极值</label><label><input type="checkbox" checked={standardize} onChange={event => setStandardize(event.target.checked)} /> Z-score标准化</label><label className="cost-input">单边成本 <input type="number" min="0" max="100" step="1" value={transactionCostBps} onChange={event => setTransactionCostBps(Number(event.target.value))} /> bps</label><small>按多空两边实际成员换手扣减固定成本。</small></section></>}
       {rawTask && !task && <div className="notice" role="status">研究配置已改变，工作台已隐藏旧任务的指标与图表。旧结果仍可在任务中心按 Run ID 查看；请重新运行当前配置。</div>}
       {task?.id && task.id !== "local-error" && <div className="result-provenance" role="status"><span>当前结果绑定 Run <code>{task.id.slice(0, 8)}</code> · 数据版本 {task.dataset_version ?? "处理中"} · {statusLabel(task.status)}</span><button type="button" className="secondary" onClick={() => openTask(task.id)}>查看任务详情</button></div>}
+      {task?.result?.execution && <ExecutionPanel data={task.result.execution} runId={task.id} />}
       {task?.result?.portfolio_risk && <RiskPanel key={"risk-" + task.id} runId={task.id} risk={task.result.portfolio_risk} rolling={!!task.result.walk_forward} />}
       {task?.result?.walk_forward && <RollingPanel runId={task.id} plan={task.result.walk_forward} net={task.result.long_short_net_total_return} factorName={factorName} />}
       <section className="metrics"><article className="card"><label>有效观测</label><b>{task?.result?.coverage ?? "—"}</b><small>股票 × 交易日</small></article><article className="card"><label>IC 均值</label><b>{number(task?.result?.ic_mean)}</b><small>Pearson 相关</small></article><article className="card"><label>Rank IC</label><b>{number(task?.result?.rank_ic_mean)}</b><small>Spearman 相关</small></article><article className="card"><label>ICIR</label><b>{number(task?.result?.icir)}</b><small>未年化</small></article><article className="card"><label>IC为正比例</label><b>{number(task?.result?.ic_positive_ratio, true)}</b><small>方向稳定性</small></article><article className="card"><label>毛多空累计收益</label><b>{number(task?.result?.long_short_total_return, true)}</b><small>{longShortGroupLabel(groups)}</small></article><article className="card"><label>成本后多空收益</label><b>{number(task?.result?.long_short_net_total_return, true)}</b><small>单边 {task?.result?.transaction_cost_bps ?? transactionCostBps} bps</small></article><article className="card"><label>多空双边换手</label><b>{number(task?.result?.long_short_turnover, true)}</b><small>包含首次建仓</small></article></section>
@@ -992,6 +1015,7 @@ function App() {
           {selectedTask.result && <div className="task-actions task-series-export"><button className="secondary" onClick={() => saveBlobAsFile(new Blob([icSeriesCsv(selectedTask.id, selectedTask.result!.ic_series)], { type: "text/csv;charset=utf-8" }), icSeriesFilename(selectedTask.id))}>下载每日 IC CSV</button><button className="secondary" onClick={() => downloadLongShort(selectedTask.id, selectedTask.result!)}>下载多空逐日 CSV</button><button className="secondary" onClick={() => downloadGroupNav(selectedTask.id, selectedTask.result!)}>下载各组逐日净值 CSV</button><small>按各自有效日期导出原值，空值不补零；与当前 Run 的复现包同源。</small></div>}
           {selectedTask.result && <details className="task-series-charts" key={selectedTask.id}><summary>查看此 Run 的逐日曲线</summary><p>仅回看该 Run 保存的 IC、多空和各组净值；毛／成本后口径与上方下载文件一致，不重新运行研究。</p><SavedSeriesCharts runId={selectedTask.id} result={selectedTask.result} onDownloadLongShort={downloadLongShort} onDownloadGroupNav={downloadGroupNav} showActions={false} includeDistribution={false} /></details>}
           {selectedTask.result && <><div className="compact-metrics"><span><label>有效观测</label><b>{selectedTask.result.coverage}</b></span><span><label>IC均值</label><b>{number(selectedTask.result.ic_mean)}</b></span><span><label>Rank IC</label><b>{number(selectedTask.result.rank_ic_mean)}</b></span><span><label>ICIR</label><b>{number(selectedTask.result.icir)}</b></span><span><label>毛多空收益</label><b>{number(selectedTask.result.long_short_total_return, true)}</b></span><span><label>成本后多空收益</label><b>{number(selectedTask.result.long_short_net_total_return, true)}</b></span></div><h3>分组平均收益</h3><div className="bars">{selectedTask.result.group_returns.map(item => <div className="bar-row" key={item.group}><span>Q{item.group}</span><div><i style={{width: `${Math.min(100, Math.abs(item.mean_return) * 4000 + 8)}%`}} /></div><strong>{number(item.mean_return, true)}</strong></div>)}</div></>}
+          {selectedTask.result?.execution && <ExecutionPanel data={selectedTask.result.execution} runId={selectedTask.id} />}
           {selectedTask.result?.portfolio_risk && <RiskPanel key={"risk-" + selectedTask.id} runId={selectedTask.id} risk={selectedTask.result.portfolio_risk} rolling={!!selectedTask.result.walk_forward} />}
           {selectedTask.result?.walk_forward && <RollingPanel runId={selectedTask.id} plan={selectedTask.result.walk_forward} net={selectedTask.result.long_short_net_total_return} factorName={factorName} />}
           {selectedTask.result?.composite && <section className="task-component-ic"><p>该 Run 的多因子共同样本：{selectedTask.result.composite.common_coverage} 条证券×日期观测。</p>{selectedTask.result.composite.component_ic?.length ? <div className="task-actions"><button className="secondary" onClick={() => saveBlobAsFile(new Blob([componentIcCsv(selectedTask.id, selectedTask.result!.composite!.common_coverage, selectedTask.result!.composite!.component_ic!)], { type: "text/csv;charset=utf-8" }), componentIcFilename(selectedTask.id))}>下载成分 IC CSV</button>{selectedTask.result.composite.component_ic?.every(row => row.daily?.length === row.signal_date_count) && selectedTask.result.composite.component_ic.length > 0 ? <button className="secondary" onClick={() => saveBlobAsFile(new Blob([componentIcDailyCsv(selectedTask.id, selectedTask.result!.composite!.component_ic!)], { type: "text/csv;charset=utf-8" }), componentIcDailyFilename(selectedTask.id))}>下载逐日成分 IC CSV</button> : null}</div> : null}<ComponentIcTable rows={selectedTask.result.composite.component_ic} factorName={factorName} /><ComponentDailyIcPanel key={selectedTask.id} runId={selectedTask.id} rows={selectedTask.result.composite.component_ic ?? []} factorName={factorName} /></section>}

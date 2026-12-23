@@ -243,6 +243,24 @@ def _align_dated_chart_series(
     return dates, aligned
 
 
+def _execution_section(result):
+    sim = result.get("execution")
+    if not sim:
+        return ""
+    config = sim["config"]
+    first, last = sim["daily"][0], sim["daily"][-1]
+    reasons = "、".join(f"{k} {v} 笔" for k, v in sim["constraints"].items()) or "无"
+    return (f"<h3>次日开盘交易回测 · 仅做多</h3><p>{first['date']} 至 {last['date']}，"
+            f"初始资金 {config['capital']:,} 元，按得分选前 {config['top_n']} 只，每 {config['interval']} 日调仓。"
+            f"佣金、卖出印花税、滑点分别假设为 {config['commission_bps']}、{config['stamp_bps']}、"
+            f"{config['slippage_bps']} bps，独立于因子分组成本。</p>"
+            f"<p>期末权益 {last['equity']:,.2f} 元，累计收益 {_fmt(sim['total_return'], True)}，"
+            f"最大回撤 {_fmt(sim['max_drawdown'], True)}，期末持仓 {last['positions']} 只。</p>"
+            f"<p>成交 {sim['filled_orders']} 笔，佣金 {sim['commission']:,.2f} 元，印花税 {sim['stamp']:,.2f} 元，"
+            f"滑点 {sim['slippage']:,.2f} 元。受限订单（含部分成交）{html.escape(reasons)}。</p>"
+            f"<p>{html.escape(sim['notice'])}</p>")
+
+
 def _risk_section(result: dict) -> str:
     risk = result.get("portfolio_risk")
     if not risk:
@@ -614,6 +632,7 @@ body{{font-family:Inter,'PingFang SC','Microsoft YaHei',sans-serif;color:#173128
 {demo_disclosure}
 <h2>一、研究摘要</h2><div class="grid"><div class="metric">有效观测<b>{int(result.get('coverage', 0))}</b></div><div class="metric">IC均值<b>{_fmt(result.get('ic_mean'))}</b></div><div class="metric">Rank IC<b>{_fmt(result.get('rank_ic_mean'))}</b></div><div class="metric">ICIR（未年化）<b>{_fmt(result.get('icir'))}</b></div><div class="metric">IC为正比例<b>{_fmt(result.get('ic_positive_ratio'), True)}</b></div><div class="metric">毛多空累计收益<b>{_fmt(result.get('long_short_total_return'), True)}</b></div><div class="metric">成本后多空累计收益<b>{_fmt(result.get('long_short_net_total_return'), True)}</b></div><div class="metric">单边成本假设<b>{_fmt(result.get('transaction_cost_bps'))} bps</b></div><div class="metric">多空日均毛收益<b>{_fmt(result.get('long_short_mean'), True)}</b></div><div class="metric">多空平均双边换手<b>{_fmt(result.get('long_short_turnover'), True)}</b></div><div class="metric">头部组换手率<b>{_fmt(result.get('top_group_turnover'), True)}</b></div></div>
 {_research_brief(result)}
+{_execution_section(result)}
 {_risk_section(result)}
 <h2>二、因子定义</h2><div class="meta-grid"><div class="meta"><small>因子</small><b>{html.escape(factor.name)}</b></div><div class="meta"><small>版本</small><b>{html.escape(factor.version)}</b></div><div class="meta"><small>公式</small><b>{html.escape(factor.formula)}</b></div><div class="meta"><small>检验时点</small><b>t日因子 → t+1日收益</b></div></div><p>{html.escape(factor.description)}</p>
 {component_rows}<h2>数据与复现信息</h2><div class="meta-grid"><div class="meta"><small>数据集</small><b>{html.escape(dataset.name)}</b></div><div class="meta"><small>数据版本</small><b>{html.escape(dataset.version)}</b></div><div class="meta"><small>数据校验和</small><b>{html.escape(dataset.checksum[:16])}…</b></div><div class="meta"><small>代码版本</small><b>{html.escape(experiment.code_version)}</b></div><div class="meta"><small>Run ID</small><b>{html.escape(run.id)}</b></div><div class="meta"><small>状态</small><b>success</b></div><div class="meta"><small>因子日期范围</small><b>{html.escape(str(sample.get('start_date') or '数据起点'))} 至 {html.escape(str(sample.get('end_date') or '数据终点'))}</b></div><div class="meta"><small>实际证券数量</small><b>{int(sample.get('resolved_symbol_count', dataset.symbol_count))}</b></div></div>

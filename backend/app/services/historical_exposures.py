@@ -2,6 +2,7 @@
 import hashlib
 import json
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 from app.domain.research import PriceRow
@@ -11,7 +12,7 @@ NOTICE = ("东方财富历史估值板块的当时可见性与后续修订未经
           "总市值按当日未复权收盘价与总股本核对。缺失证券不补值，不改变原始成分名单。")
 
 
-def load_exposures(path: Path, checksum: str, members):
+def load_exposures(path: Path, checksum: str, members, *, closes=None):
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != checksum:
         raise ValueError("历史包清单摘要不匹配")
@@ -36,6 +37,9 @@ def load_exposures(path: Path, checksum: str, members):
             daily.update(map(str, dates))
             continue
         values = parse_valuations(data, symbol)
+        if closes is not None:
+            # Prices remain necessary after a constituent exits the index.
+            closes[code] = {date.fromisoformat(d): float(v["mv_close"]) for d, v in values.items()}
         for day in dates:
             value = values.get(str(day))
             if not value:

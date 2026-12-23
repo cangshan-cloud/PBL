@@ -240,3 +240,14 @@ test("historical controls require a verified pack and change the result key", ()
   assert.equal(result.parameters?.neutralization, "industry_size");
   assert.notEqual(result.key, buildResearchConfiguration(input).key);
 });
+
+test("trade simulation is historical only and isolated in the result key", () => {
+  const execution = { capital: 1000000, top_n: 20, interval: 5, commission_bps: 3, stamp_bps: 5, slippage_bps: 5 };
+  const active = { ...base, mode: "historical", hasHistoricalExposures: true, execution } as const;
+  assert.equal(validateResearchConfiguration(active), null);
+  assert.deepEqual(buildResearchConfiguration(active).parameters?.execution, execution);
+  assert.notEqual(buildResearchConfiguration(active).key, buildResearchConfiguration({...active, execution: undefined}).key);
+  assert.equal(buildResearchConfiguration({...base, execution}).parameters?.execution, undefined);
+  assert.match(validateResearchConfiguration({...active, hasHistoricalExposures:false}) ?? "", /增强包/);
+  assert.match(validateResearchConfiguration({...active, execution:{...execution, top_n:0}}) ?? "", /持股数/);
+});

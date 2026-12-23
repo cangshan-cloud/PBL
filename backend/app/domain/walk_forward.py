@@ -39,7 +39,7 @@ def _transform(items, params):
             for x in scores}
 
 
-def walk_forward(components, rows, positions, params):
+def walk_forward(components, rows, positions, params, *, signals=None):
     keys = list(components)
     indexed = {k: _transform(v, params) for k, v in components.items()}
     common = sorted(set.intersection(*(set(m) for m in indexed.values())))
@@ -106,6 +106,8 @@ def walk_forward(components, rows, positions, params):
 
     # Fit exposure controls before masking missing t+1 labels, on both arms.
     scores, controls = prepare_signal(weighted, rows, params, True)
+    if signals is not None:
+        signals.extend(scores)
     reference, _ = prepare_signal(equal, rows, params, True)
     if controls:
         controls = (_labeled(controls[0]), controls[1])
@@ -166,14 +168,14 @@ def summarize(plan, base, result):
     result["walk_forward"] = plan
 
 
-def historical_walk_forward(components, calendar, members, params, rows):
+def historical_walk_forward(components, calendar, members, params, rows, signals=None):
     """Fit on roster days only. The post-year calendar supplies the final label."""
     dates = sorted(members)
     if not dates or [day for day in calendar if dates[0] <= day <= dates[-1]] != dates:
         raise ValueError("历史股票池缺少市场日成分，无法滚动训练")
     positions = {day: i for i, day in enumerate(calendar)}
     scores, controls, diagnostics, plan, base = walk_forward(
-        components, rows, positions, {**params, "end_date": str(dates[-1])})
+        components, rows, positions, {**params, "end_date": str(dates[-1])}, signals=signals)
     changes = []
     for previous, day in zip(dates, dates[1:]):
         added, removed = members[day] - members[previous], members[previous] - members[day]
@@ -189,16 +191,16 @@ def historical_walk_forward(components, calendar, members, params, rows):
 
 
 
-def historical_scores(components, calendar, members, params, rows):
+def historical_scores(components, calendar, members, params, rows, *, signals=None):
     controlled = params.get("neutralization", "none") != "none"
     if controlled:
         available = {(r.trade_date, r.symbol) for r in rows}
         components = {k: [x for x in items if (x.trade_date, x.symbol) in available]
                       for k, items in components.items()}
     if params.get("weighting", "equal") != "equal":
-        return historical_walk_forward(components, calendar, members, params, rows)
+        return historical_walk_forward(components, calendar, members, params, rows, signals)
     weights = dict.fromkeys(components, 1 / len(components))
-    if not controlled:
+    if not controlled and signals is None:
         scores, diag = combine_factor_observations(components, weights)
         return scores, None, diag, None, None
 
@@ -207,7 +209,14 @@ def historical_scores(components, calendar, members, params, rows):
     common = sorted(set.intersection(*(set(m) for m in indexed.values())))
     first = next(iter(indexed.values()))
     equal = [replace(first[s], factor=fmean(m[s].factor for m in indexed.values())) for s in common]
-    scores, (baseline, info) = prepare_signal(equal, rows, params, True)
+    scores, controls = prepare_signal(equal, rows, params, True)
+    if signals is not None:
+        signals.extend(scores)
+    if not controlled:
+        # Keep the original conditional IC series unchanged when execution is enabled.
+        labeled, diag = combine_factor_observations({k: _labeled(v) for k, v in components.items()}, weights)
+        return labeled, None, diag, None, None
+    baseline, info = controls
     _, diag = combine_factor_observations({k: _labeled(m.values()) for k, m in indexed.items()},
                                           weights, winsorize=False, standardize=False)
     diag["component_preprocessing"] = dict(winsorize=True, standardize=True, method="MAD", mad_scale=3.)

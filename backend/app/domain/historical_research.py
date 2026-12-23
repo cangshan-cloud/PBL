@@ -33,6 +33,7 @@ class HistoricalBar:
     volume: float | None
     tradestatus: str
     is_st: str
+    open: float | None = None
 
 
 def _bar(raw: dict[str, str]) -> HistoricalBar:
@@ -47,7 +48,7 @@ def _bar(raw: dict[str, str]) -> HistoricalBar:
             raise ValueError(f"non-finite historical price field: {field}")
         return value
 
-    return HistoricalBar(number("close"), number("turn"), number("volume"), raw["tradestatus"], raw["isST"])
+    return HistoricalBar(number("close"), number("turn"), number("volume"), raw["tradestatus"], raw["isST"], number("open"))
 
 
 def _trading_days(rows: list[dict[str, str]]) -> list[date]:

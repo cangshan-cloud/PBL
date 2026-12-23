@@ -17,6 +17,8 @@ from app.domain.research import calendar_positions, evaluate
 from app.domain.research import Observation, PriceRow
 from app.domain.weight_optimizer import DEFAULTS, METHODS, options
 from app.services.historical_exposures import load_exposures
+from app.domain.execution import simulate
+from app.schemas import ExecutionConfig
 from app.domain.walk_forward import historical_scores, add_historical_controls, walk_forward, summarize
 from app.domain.time_split import evaluate_time_split
 from app.models import Artifact, DatasetVersion, Experiment, FactorVersion, Run, RunLog, RunStatus
@@ -267,15 +269,21 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
     if validation_start is not None and validation_start != "2024-07-01":
         raise ValueError("historical validation_start_date must be 2024-07-01")
     parameters = dict(parameters)
+    if parameters.get("execution") is not None:
+        if not dataset.quality_report.get("historical_exposures"):
+            raise ValueError("交易模拟需要含未复权价格的行业市值增强包")
+        parameters["execution"] = ExecutionConfig.model_validate(parameters["execution"]).model_dump()
     control = parameters.get("neutralization", "none")
     if control != "none" and not dataset.quality_report.get("historical_exposures"):
         raise ValueError("请选择含行业市值的沪深300历史包")
     # 117 pre-July roster days minus the embargo, or 242 minus embargo and one test day.
-    weighting, rolling = _weighting(parameters, 116 if validation_start else 240)
+    limit = 116 if validation_start else (239 if parameters.get("execution") else 240)
+    weighting, rolling = _weighting(parameters, limit)
     factor = ensure_composite_factor(session, weighting)
     stored = {
         "mode": "historical_hs300_2024", "dataset_version_id": dataset.id,
         **({"neutralization": control} if control != "none" else {}),
+        **({"execution": parameters["execution"]} if parameters.get("execution") else {}),
         "groups": int(parameters.get("groups", 5)), "factors": list(FACTOR_WINDOWS),
         "lookbacks": FACTOR_WINDOWS, "weighting": weighting, "price_basis": "source_close",
         "components": [
@@ -294,7 +302,8 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
     if validation_start is not None:
         stored["validation_start_date"] = validation_start
     experiment = Experiment(
-        name=_research_name(f"2024沪深300动态池{METHODS[weighting]}研究" if rolling else "2024沪深300历史四因子研究", stored),
+        name=_research_name(f"2024沪深300动态池{METHODS[weighting]}研究" if rolling else "2024沪深300历史四因子研究", stored)
+        + (" · 交易回测" if stored.get("execution") else ""),
         dataset_version_id=dataset.id,
         factor_version_id=factor.id, parameters=stored,
         created_by_id=created_by_id, code_version=source_fingerprint(),
@@ -504,8 +513,10 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             add_run_log(session, run, "dataset_loaded", f"历史数据包校验通过：{len(calendar)}个市场日、{len(members)}个成员日")
             rolling = parameters.get("weighting", "equal") != "equal"
             rows, report = [], None
-            if parameters.get("neutralization", "none") != "none":
-                rows, report = load_exposures(Path(dataset.storage_uri), dataset.checksum, members)
+            signals = [] if parameters.get("execution") else None
+            closes = {} if signals is not None else None
+            if parameters.get("neutralization", "none") != "none" or signals is not None:
+                rows, report = load_exposures(Path(dataset.storage_uri), dataset.checksum, members, closes=closes)
                 if report != dataset.quality_report.get("historical_exposures"):
                     raise ValueError("行业市值覆盖与注册记录不一致")
             components = {}
@@ -517,7 +528,7 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 components[key], audit[key] = calculate_historical_observations(
                     calendar, members, bars, key, include_unlabeled=rolling or bool(report))
             observations, controls, diagnostics, plan, base = historical_scores(
-                components, calendar, members, parameters, rows)
+                components, calendar, members, parameters, rows, signals=signals)
             if rolling:
                 add_run_log(session, run, "walk_forward", f"动态股票池完成 {len(plan['folds'])} 段样本外验证")
             add_run_log(session, run, "factor_calculated", f"四因子共同有效收益观测{len(observations)}条")
@@ -535,6 +546,10 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             result["preprocessing"] = diagnostics["component_preprocessing"]
             result["historical_audit"] = audit
             add_historical_controls(result, controls, report, parameters["groups"])
+            if signals is not None:
+                result["historical_exposures"] = report
+                result["execution"] = simulate(signals, coverage_days, bars, closes, parameters["execution"])
+                add_run_log(session, run, "execution", f"次日开盘模拟完成，成交 {result['execution']['filled_orders']} 笔")
             if not rolling and parameters.get("validation_start_date"):
                 result["time_split"] = evaluate_time_split(
                     observations, parameters["validation_start_date"],

@@ -76,15 +76,15 @@ class HistoricalResearchTests(unittest.TestCase):
                         _verified_csv_rows(root, relative, {relative: hashlib.sha256(content).hexdigest()}, fields)
 
     def test_historical_bar_rejects_nonfinite_numeric_fields(self):
-        valid = {"close": "10", "turn": "0.5", "volume": "100", "tradestatus": "1", "isST": "0", "adjustflag": "1"}
-        for field, invalid in (("close", "NaN"), ("turn", "Infinity"), ("volume", "1e999")):
+        valid = {"open": "9.5", "close": "10", "turn": "0.5", "volume": "100", "tradestatus": "1", "isST": "0", "adjustflag": "1"}
+        for field, invalid in (("open", "nan"), ("close", "NaN"), ("turn", "Infinity"), ("volume", "1e999")):
             with self.subTest(field=field, invalid=invalid):
                 with self.assertRaisesRegex(ValueError, f"non-finite historical price field: {field}"):
                     _bar({**valid, field: invalid})
         self.assertEqual(_bar({**valid, "turn": ""}).turnover, None)
 
     def test_historical_bar_rejects_wrong_adjustment_flag(self):
-        valid = {"close": "10", "turn": "0.5", "volume": "100", "tradestatus": "1", "isST": "0", "adjustflag": "1"}
+        valid = {"open": "9.5", "close": "10", "turn": "0.5", "volume": "100", "tradestatus": "1", "isST": "0", "adjustflag": "1"}
         self.assertEqual(_bar(valid).close, 10)
         for flag in ("", "0", "2"):
             with self.subTest(flag=flag):

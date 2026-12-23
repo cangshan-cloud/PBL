@@ -5,7 +5,16 @@ export const controlNames = { none: "不做中性化", industry: "行业中性�
 export type Neutralization = keyof typeof controlNames;
 export type PriceBasis = "source_close" | "factor_adjusted";
 
+export const executionDefaults = { capital: 1000000, top_n: 20, interval: 5, commission_bps: 3, stamp_bps: 5, slippage_bps: 5 };
+export type ExecutionConfig = typeof executionDefaults;
+export const executionFields: [keyof ExecutionConfig, string, number, number][] = [
+  ["capital", "初始资金（元）", 10000, 100000000], ["top_n", "目标持股数", 1, 100],
+  ["interval", "调仓间隔（交易日）", 1, 60], ["commission_bps", "佣金（bps）", 0, 100],
+  ["stamp_bps", "卖出印花税（bps）", 0, 100], ["slippage_bps", "单边滑点（bps）", 0, 100],
+];
+
 export type ResearchConfigurationInput = {
+  execution?: ExecutionConfig;
   mode: ResearchMode;
   datasetId: string | null;
   factorId: string | null;
@@ -58,6 +67,15 @@ export function validateResearchConfiguration(
     if (!Number.isInteger(step) || step < 1 || step > 60) return "权重更新间隔须为 1～60 天的整数";
   }
   if (input.mode === "historical") {
+    if (input.execution) {
+      if (!input.hasHistoricalExposures) return "交易回测需要行业市值增强包";
+      for (const [key, label, min, max] of executionFields) {
+        const value = input.execution[key];
+        if (!Number.isInteger(value) || value < min || value > max) return label + "须为 " + min + "～" + max + " 的整数";
+      }
+      if (input.weighting && input.weighting !== "equal" && !input.historicalSplitEnabled && input.trainingWindow === 240)
+        return "请将训练窗口缩短至 239 日以内，为下一交易日留出成交时间";
+    }
     return input.historicalNeutralization && input.historicalNeutralization !== "none" && !input.hasHistoricalExposures
       ? "请选择含行业市值的历史包" : null;
   }
@@ -133,6 +151,7 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
   } : {};
   const parameters: Record<string, unknown> | null = !datasetId ? null : mode === "historical"
     ? { dataset_version_id: datasetId, groups, ...weighting,
+        ...(input.execution && input.hasHistoricalExposures ? { execution: input.execution } : {}),
         ...(input.hasHistoricalExposures && input.historicalNeutralization && input.historicalNeutralization !== "none"
           ? { neutralization: input.historicalNeutralization } : {}),
         ...(input.historicalSplitEnabled ? { validation_start_date: "2024-07-01" } : {}) }

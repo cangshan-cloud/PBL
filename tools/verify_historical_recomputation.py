@@ -19,6 +19,8 @@ from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_
 from app.domain.research import evaluate
 from app.domain.weight_optimizer import options
 from app.services.historical_exposures import load_exposures
+from app.domain.execution import simulate
+from app.schemas import ExecutionConfig
 from app.domain.walk_forward import historical_scores, add_historical_controls, summarize
 from app.domain.time_split import evaluate_time_split
 from app.services.coverage import enrich_daily_coverage
@@ -26,19 +28,22 @@ from tools.verify_reproducibility_export import load_verified_export
 
 
 def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
-                     validation_start_date: str | None = None, rolling_params: dict | None = None, neutralization: str = "none") -> dict:
+                     validation_start_date: str | None = None, rolling_params: dict | None = None, neutralization: str = "none",
+                     execution: dict | None = None) -> dict:
     calendar, members, bars = load_historical_bundle(manifest_path, manifest_checksum)
     parameters = rolling_params or {"neutralization": neutralization}
     rows, report = [], None
-    if parameters.get("neutralization", "none") != "none":
-        rows, report = load_exposures(manifest_path, manifest_checksum, members)
+    signals = [] if execution else None
+    closes = {} if execution else None
+    if parameters.get("neutralization", "none") != "none" or execution:
+        rows, report = load_exposures(manifest_path, manifest_checksum, members, closes=closes)
     components = {}
     audit = {}
     for key in FACTOR_WINDOWS:
         components[key], audit[key] = calculate_historical_observations(
             calendar, members, bars, key, include_unlabeled=bool(rolling_params) or bool(report))
     observations, controls, diagnostics, plan, base = historical_scores(
-        components, calendar, members, parameters, rows)
+        components, calendar, members, parameters, rows, signals=signals)
     result = evaluate(observations, groups, winsorize=False,
                       standardize=False, transaction_cost_bps=10.0)
     days = sorted(members)
@@ -50,6 +55,9 @@ def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
     result["preprocessing"] = diagnostics["component_preprocessing"]
     result["historical_audit"] = audit
     add_historical_controls(result, controls, report, groups)
+    if execution:
+        result["historical_exposures"] = report
+        result["execution"] = simulate(signals, days, bars, closes, execution)
     if validation_start_date and not rolling_params:
         result["time_split"] = evaluate_time_split(
             observations, validation_start_date, groups=groups,
@@ -105,6 +113,8 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         expected_parameters.update(weighting=method, training_window=window, rebalance_interval=step)
         if method == "optimized":
             expected_parameters.update(options(parameters, len(FACTOR_WINDOWS)))
+    if "execution" in parameters:
+        expected_parameters["execution"] = ExecutionConfig.model_validate(parameters["execution"]).model_dump()
     if parameters.get("neutralization") in ("industry", "size", "industry_size"):
         expected_parameters["neutralization"] = parameters["neutralization"]
     if validation_start is not None:
@@ -114,6 +124,8 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
             parameters != expected_parameters):
         raise ValueError("unsupported historical task configuration")
     config = {"rolling_params": parameters} if rolling else {}
+    if "execution" in parameters:
+        config["execution"] = parameters["execution"]
     if not rolling and "neutralization" in parameters:
         config["neutralization"] = parameters["neutralization"]
     result = recompute_result(manifest_path, dataset["checksum_sha256"], groups, validation_start, **config)

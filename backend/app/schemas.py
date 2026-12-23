@@ -83,7 +83,18 @@ class CompositeResearchRequest(BaseModel):
     transaction_cost_bps: float = Field(default=10.0, ge=0, le=100)
 
 
+class ExecutionConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    capital: int = Field(default=1000000, ge=10000, le=100000000)
+    top_n: int = Field(default=20, ge=1, le=100)
+    interval: int = Field(default=5, ge=1, le=60)
+    commission_bps: int = Field(default=3, ge=0, le=100)
+    stamp_bps: int = Field(default=5, ge=0, le=100)
+    slippage_bps: int = Field(default=5, ge=0, le=100)
+
+
 class HistoricalResearchRequest(BaseModel):
+    execution: ExecutionConfig | None = None
     weighting: Literal["equal", "rolling_ic", "rolling_icir", "optimized"] = "equal"
     max_weight: float | None = Field(default=None, gt=0, le=1, strict=True)
     correlation_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
