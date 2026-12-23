@@ -5,29 +5,56 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import re
 from datetime import date
 from math import isfinite
 from pathlib import Path
 
 from app.domain.research import Observation
 from app.models import Artifact
+from app.services import columnar
 
 
-def create_observation_artifact(run_id: str, observations: list[Observation], data_root: Path) -> Artifact:
+def _matrix(path, ordered, components):
+    schema = dict(columnar.FACTOR_TYPES)
+    columns = []
+    if components:
+        positions = {(x.trade_date, x.symbol): i for i, x in enumerate(ordered)}
+        for key, items in components.items():
+            if not re.fullmatch("[a-z][a-z0-9_]*", key):
+                raise ValueError("invalid factor key")
+            schema["raw_" + key] = "DOUBLE"
+            values = [None] * len(ordered)
+            for item in items:
+                index = positions.get((item.trade_date, item.symbol))
+                if index is not None:
+                    values[index] = item.factor
+            if None in values:
+                raise ValueError("missing component in observation matrix")
+            columns.append(values)
+    records = ((x.trade_date, x.symbol, x.factor, x.forward_return, *(col[i] for col in columns))
+               for i, x in enumerate(ordered))
+    return {**columnar.write_table(path, schema, records), "columns": list(schema)}
+
+
+def create_observation_artifact(run_id: str, observations: list[Observation], data_root: Path,
+                                components=None) -> Artifact:
     target = data_root / "artifacts" / run_id / "observations.jsonl.gz"
     target.parent.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(observations, key=lambda value: (value.trade_date, value.symbol))
+    matrix = _matrix(target.with_name("observations.parquet"), ordered, components)
     lines = (
         json.dumps({"date": item.trade_date.isoformat(), "symbol": item.symbol,
                     "factor": item.factor, "forward_return": item.forward_return},
                    ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-        for item in sorted(observations, key=lambda value: (value.trade_date, value.symbol))
+        for item in ordered
     )
     payload = ("\n".join(lines) + "\n").encode("utf-8")
     compressed = gzip.compress(payload, mtime=0)
     target.write_bytes(compressed)
     return Artifact(artifact_type="observations", name="observations.jsonl.gz",
                     storage_uri=str(target), checksum=hashlib.sha256(compressed).hexdigest(),
-                    content={"schema_version": 1, "count": len(observations)})
+                    content={"schema_version": 1, "count": len(observations), "parquet": matrix})
 
 
 def read_observation_artifact(artifact: Artifact) -> dict[tuple[date, str], Observation]:

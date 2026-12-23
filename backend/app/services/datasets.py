@@ -6,14 +6,17 @@ import io
 import math
 import re
 from dataclasses import dataclass
+from itertools import islice
 from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import duckdb
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import DatasetVersion
+from app.services import columnar
 from app.services.exposure_data import ExposureCheck
 from app.services.historical_bundle import BUNDLE_ID, verify_historical_bundle
 from app.services.market_calendar import CALENDAR_VERSION, CALENDAR_SOURCES, is_announced_weekday_closure
@@ -74,7 +77,11 @@ def _validate_csv(content: bytes) -> ParsedDataset:
     if "\x00" in text:
         raise DatasetValidationError("CSV包含空字符，请检查文件编码")
     reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
-    fieldnames = reader.fieldnames or []
+    return _validate_rows(reader.fieldnames or [], reader)
+
+
+def _validate_rows(fieldnames, reader):
+    """Common business rules for UTF-8 CSV and flat Parquet sources."""
     if any(not item or not item.strip() for item in fieldnames):
         raise DatasetValidationError("CSV表头包含空字段名")
     if any(item != item.strip() for item in fieldnames):
@@ -229,12 +236,50 @@ def _validate_csv(content: bytes) -> ParsedDataset:
     )
 
 
+def validate_parquet(path):
+    try:
+        with columnar.parquet_source(path) as (fields, rows):
+            return _validate_rows(fields, rows)
+    except DatasetValidationError:
+        raise
+    except (duckdb.Error, ValueError, OverflowError) as exc:
+        reason = "无法解析文件，请检查格式和大小" if isinstance(exc, duckdb.Error) else str(exc)
+        raise DatasetValidationError("Parquet 校验失败，" + reason) from exc
+
+
+def _typed_records(reader):
+    for row in reader:
+        record = []
+        for key, kind in columnar.PRICE_TYPES.items():
+            value = (row.get(key) or "").strip()
+            if kind == "DATE":
+                record.append(date.fromisoformat(value))
+            elif kind == "DOUBLE":
+                record.append(float(value) if value else None)
+            else:
+                record.append(value or None)
+        yield record
+
+
+def _write_prices(source, content):
+    target = source.with_name("prices.parquet")
+    if source.suffix == ".parquet":
+        with columnar.parquet_source(source) as (_, reader):
+            return columnar.write_table(target, columnar.PRICE_TYPES, _typed_records(reader))
+    reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""))
+    return columnar.write_table(target, columnar.PRICE_TYPES, _typed_records(reader))
+
+
 def verify_dataset_file(dataset: DatasetVersion) -> Path:
     path = Path(dataset.storage_uri)
     if (dataset.quality_report or {}).get("dataset_kind") == "hs300_bundle_v1":
         verify_historical_bundle(path, dataset.checksum)
         return path
-    _read_verified_csv(dataset)
+    if not path.is_file():
+        raise FileNotFoundError("dataset file not found")
+    if columnar.digest(path) != dataset.checksum:
+        raise ValueError("dataset checksum mismatch")
+    columnar.verify_snapshot(dataset)
     return path
 
 
@@ -262,6 +307,13 @@ def preview_dataset(dataset: DatasetVersion, limit: int = 20) -> dict:
         return {"dataset_id": dataset.id, "columns": ["item", "value"], "rows": rows,
                 "preview_count": len(rows), "total_rows": len(rows), "truncated": False}
     limit = max(1, min(limit, 100))
+    if Path(dataset.storage_uri).suffix == ".parquet":
+        path = verify_dataset_file(dataset)
+        with columnar.parquet_source(path) as (columns, reader):
+            rows = [{k: v[:200] for k, v in row.items()} for row in islice(reader, limit)]
+        return dict(dataset_id=dataset.id, columns=columns, rows=rows, preview_count=len(rows),
+                    total_rows=dataset.row_count, truncated=dataset.row_count > len(rows))
+    columnar.verify_snapshot(dataset)
     content = _read_verified_csv(dataset)
     reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""))
     columns = [column.strip() for column in (reader.fieldnames or [])]
@@ -280,7 +332,7 @@ def preview_dataset(dataset: DatasetVersion, limit: int = 20) -> dict:
     }
 
 
-def import_csv(
+def import_prices(
     session: Session,
     *,
     content: bytes,
@@ -297,17 +349,24 @@ def import_csv(
         raise DatasetValidationError("数据集名称不能为空")
     if len(name.strip()) > 200 or len(Path(source_filename).name) > 255:
         raise DatasetValidationError("数据集名称不能超过200个字符，文件名不能超过255个字符")
-    if not source_filename.lower().endswith(".csv"):
-        raise DatasetValidationError("当前阶段仅支持CSV文件")
-    parsed = validate_csv(content)
+    suffix = Path(source_filename).suffix.lower()
+    if suffix not in (".csv", ".parquet"):
+        raise DatasetValidationError("仅支持 CSV 或 Parquet 文件")
+    parsed = validate_csv(content) if suffix == ".csv" else None
     checksum = hashlib.sha256(content).hexdigest()
     version = datetime.now(timezone.utc).strftime("%Y%m%d.%H%M%S.%f")
     version_id = str(uuid4())
     target_dir = data_root / dataset_key / version
     target_dir.mkdir(parents=True, exist_ok=False)
-    target = target_dir / f"{version_id}.csv"
+    target = target_dir / f"{version_id}{suffix}"
     try:
         target.write_bytes(content)
+        if parsed is None:
+            parsed = validate_parquet(target)
+        snapshot = _write_prices(target, content)
+        if snapshot["rows"] != parsed.row_count:
+            raise DatasetValidationError("行情快照与校验行数不一致")
+        snapshot["source_format"] = suffix[1:]
         dataset = DatasetVersion(
             id=version_id,
             dataset_key=dataset_key,
@@ -321,7 +380,7 @@ def import_csv(
             storage_uri=str(target),
             source_filename=Path(source_filename).name,
             created_by_username=created_by,
-            quality_report={**parsed.report, **(quality_metadata or {})},
+            quality_report={**parsed.report, **(quality_metadata or {}), "columnar": snapshot},
             status="draft",
         )
         session.add(dataset)
@@ -329,6 +388,7 @@ def import_csv(
     except Exception:
         session.rollback()
         try:
+            target.with_name("prices.parquet").unlink(missing_ok=True)
             target.unlink(missing_ok=True)
             target_dir.rmdir()
         except OSError:
@@ -336,6 +396,10 @@ def import_csv(
         raise
     session.refresh(dataset)
     return dataset
+
+
+# Compatibility for existing CSV clients and offline tools.
+import_csv = import_prices
 
 
 def list_dataset_versions(session: Session) -> list[DatasetVersion]:

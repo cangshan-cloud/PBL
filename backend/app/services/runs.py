@@ -28,6 +28,8 @@ from app.domain.time_split import evaluate_time_split
 from app.models import Artifact, DatasetVersion, Experiment, FactorVersion, Run, RunLog, RunStatus
 from app.services.catalog import ensure_composite_factor, ensure_demo_catalog, ensure_factor_catalog
 from app.services.sample_data import load_price_file
+from app.services import columnar
+from app.services.datasets import verify_dataset_file
 from app.services.observation_artifact import create_observation_artifact
 from app.services.coverage import enrich_daily_coverage
 from app.config import get_settings
@@ -504,7 +506,7 @@ def fail_pending_enqueue(session: Session, run_id: str) -> bool:
 
 
 def _publish_results(session: Session, run: Run, observations: list[Observation],
-                     result: dict, metrics_name: str) -> Run:
+                     result: dict, metrics_name: str, components=None) -> Run:
     """Prepare files privately, then arbitrate cancellation before making results visible."""
     from app.services.reports import create_report_artifact
 
@@ -518,7 +520,7 @@ def _publish_results(session: Session, run: Run, observations: list[Observation]
     final.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=final.parent, prefix=".preparing-") as work:
         staging = Path(work)
-        observations_file = create_observation_artifact(run_id, observations, staging)
+        observations_file = create_observation_artifact(run_id, observations, staging, components)
         report_file = create_report_artifact(run, result, staging)
         # This update and request_cancellation contend for the same row. An
         # accepted cancellation must never be followed by a successful report.
@@ -636,13 +638,19 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             if multi:
                 result["sample"].update(start_date=f"{parameters['start_year']}-01-01", end_date=f"{parameters['end_year']}-12-31")
                 multiyear.annual_breakdown(result)
-            return _publish_results(session, run, observations, result, "historical_hs300_result.json")
-        rows = load_price_file(Path(dataset.storage_uri), expected_checksum=dataset.checksum)
-        add_run_log(session, run, "dataset_loaded", f"数据校验通过，读取{len(rows)}行记录")
+            return _publish_results(session, run, observations, result, "historical_hs300_result.json", components)
+        if (dataset.quality_report or {}).get("columnar"):
+            verify_dataset_file(dataset)
+            rows, market_positions = columnar.research_rows(columnar.snapshot_path(dataset), parameters.get("symbols"))
+            engine = "DuckDB / Parquet"
+        else:
+            rows = load_price_file(Path(dataset.storage_uri), expected_checksum=dataset.checksum)
+            market_positions = calendar_positions(rows)
+            engine = "CSV"
+        add_run_log(session, run, "dataset_loaded", f"数据校验通过，{engine} 读取{len(rows)}行记录")
         run = _stop_if_cancelled(session, run_id)
         if run.status == RunStatus.CANCELLED:
             return run
-        market_positions = calendar_positions(rows)
         rows = _filter_rows(rows, parameters.get("symbols"))
         candidate_counts = Counter(row.trade_date for row in rows)
         price_basis = parameters.get("price_basis", "source_close")
@@ -653,7 +661,7 @@ def execute_research_run(session: Session, run_id: str) -> Run:
         if len(resolved_symbols) < int(parameters["groups"]):
             raise ValueError("selected sample contains fewer symbols than the requested groups")
         add_run_log(session, run, "sample_selected", f"样本筛选完成，共{len(resolved_symbols)}只证券")
-        composite_diagnostics = None
+        composite_diagnostics = component_observations = None
         rolling = parameters.get("weighting", "equal") != "equal"
         if parameters.get("mode") == "composite":
             component_observations = {
@@ -741,7 +749,7 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             "requested_symbols": parameters.get("symbols"),
             "resolved_symbol_count": len(resolved_symbols),
         }
-        return _publish_results(session, run, observations, result, "single_factor_result.json")
+        return _publish_results(session, run, observations, result, "single_factor_result.json", component_observations)
     except Exception as exc:
         session.rollback()
         run = get_run(session, run_id)
@@ -769,5 +777,7 @@ def serialize_run(run: Run) -> dict:
         "factor_version_id": run.experiment.factor_version_id,
         "factor_version": run.experiment.factor_version.version,
         "code_version": run.experiment.code_version,
+        "observation_parquet": next(((a.content or {}).get("parquet") for a in run.artifacts
+                                     if a.artifact_type == "observations"), None),
         "result": result_artifact.content if result_artifact else None,
     }

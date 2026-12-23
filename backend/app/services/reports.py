@@ -46,7 +46,7 @@ def _dataset_risk_disclosures(dataset, parameters: dict | None = None) -> list[s
         warnings.append("该版本为内置合成演示数据，按工作日生成而非真实沪深交易日历；研究结果仅供软件功能验收，不能作为真实市场证据。")
     elif isinstance(report.get("columns"), list) and report.get("dataset_kind") != "hs300_bundle_v1":
         warnings.append(
-            "该版本为 CSV 导入数据；平台的格式与已知日期异常检查不认证数据真实性、使用授权或完整交易日历，"
+            f"该版本为 {'Parquet' if report.get('columnar', {}).get('source_format') == 'parquet' else 'CSV'} 导入数据；平台的格式与已知日期异常检查不认证数据真实性、使用授权或完整交易日历，"
             "请结合原始来源和交易所记录复核。"
         )
     adapter = report.get("adapter_report")

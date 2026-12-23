@@ -50,8 +50,34 @@ def _risk_paragraphs(dataset: dict) -> list[str]:
     if not isinstance(key, str) or not isinstance(version, str):
         raise ValueError("dataset metadata has invalid key or version")
     risks = []
+    if report.get("market_exposures"):
+        risks.append(
+            "文件声明采用 BaoStock 后复权行情和东方财富逐日估值。总市值单位为人民币元，按同日未复权收盘价与总股本核对。"
+            "行业来自历史估值记录的板块字段，无法确认当时可见性及后续修订。固定样本有选股偏差，不能代表全市场。"
+        )
+        exposure = report["market_exposures"]
+        if exposure.get("cohort"):
+            absent = "、".join(exposure["unavailable_symbols"]) or "无"
+            risks.append(f"2024 年初沪深 300 成分中固定抽取 50 只，可用 {exposure['available_count']} 只。"
+                            f"估值源无记录的证券为 {absent}。剔除停牌及 ST 行，未跟随指数换样。")
+    if dataset.get("checksum") == "3cfc0fe8a5dfa2f1c7223e8f5cd02098f4798837f18dbf77251bf6a22cfe6e69":
+        risks.append("该版本为中性化合成样本，行业归属和行情均为模拟数据，按工作日生成，不能作为真实市场证据。")
     if key == "demo_daily" and ((version == "0.2.0" and dataset["checksum"] == _DEMO_SHA) or report.get("source") == "bundled_demo"):
         risks.append("该版本为内置合成演示数据，按工作日生成而非真实沪深交易日历；研究结果仅供软件功能验收，不能作为真实市场证据。")
+    elif isinstance(report.get("columns"), list) and report.get("dataset_kind") != "hs300_bundle_v1":
+        kind = "Parquet" if report.get("columnar", {}).get("source_format") == "parquet" else "CSV"
+        risks.append(f"该版本为 {kind} 导入数据；平台的格式与已知日期异常检查不认证数据真实性、使用授权或完整交易日历，"
+                     "请结合原始来源和交易所记录复核。")
+    adapter = report.get("adapter_report")
+    if isinstance(adapter, dict):
+        flags = adapter.get("source_adjustment_flags")
+        flag_names = {"1": "后复权", "2": "前复权", "3": "不复权"}
+        if isinstance(flags, list) and len(flags) == 1 and isinstance(flags[0], str) and flags[0] in flag_names:
+            flag = flags[0]
+            risks.append(
+                f"适配来源记录 adjustflag={flag}（来源声明的{flag_names[flag]}状态）；"
+                "此值仅为来源元数据，不是数值复权因子，任务默认直接使用导入的 close。请核对原始数据源的价格口径。"
+            )
     weekend = _count(report, "weekend_row_count")
     if weekend:
         risks.append(f"质量报告含 {weekend} 行周末日期行情，请核对源文件。")

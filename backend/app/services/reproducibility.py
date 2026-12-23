@@ -30,6 +30,7 @@ def build_reproducibility_bundle(run: Run) -> dict:
             "version": dataset.version,
             "checksum_sha256": dataset.checksum,
             "source_filename": dataset.source_filename,
+            **({"columnar": dataset.quality_report["columnar"]} if (dataset.quality_report or {}).get("columnar") else {}),
             "row_count": dataset.row_count,
             "symbol_count": dataset.symbol_count,
             "start_date": dataset.start_date,

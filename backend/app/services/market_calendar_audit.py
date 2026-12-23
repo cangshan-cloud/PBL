@@ -1,4 +1,4 @@
-"""Read-only recheck of stored CSV versions against the current closure rules."""
+"""Read-only recheck of stored CSV and Parquet versions against the current closure rules."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import DatasetVersion
-from app.services.datasets import DatasetValidationError, _read_verified_csv, validate_csv
+from app.services.datasets import DatasetValidationError, validate_csv, validate_parquet, verify_dataset_file
 from app.services.market_calendar import CALENDAR_SOURCES, CALENDAR_VERSION
 
 
@@ -38,8 +38,8 @@ def audit_existing_dataset_calendars(session: Session, dataset_id: str | None = 
             item.update(status="skipped_historical_bundle", reason="封存历史包不是普通单文件 CSV")
         else:
             try:
-                content = _read_verified_csv(dataset)
-                parsed = validate_csv(content)
+                path = verify_dataset_file(dataset)
+                parsed = validate_parquet(path) if path.suffix == ".parquet" else validate_csv(path.read_bytes())
                 if parsed.row_count != dataset.row_count or parsed.symbol_count != dataset.symbol_count:
                     raise ValueError("数据库行数或证券数与已校验文件不一致")
             except (FileNotFoundError, OSError, ValueError, DatasetValidationError) as exc:
@@ -59,7 +59,7 @@ def audit_existing_dataset_calendars(session: Session, dataset_id: str | None = 
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="只读复核已发布普通 CSV 的公告休市日期；不更新质量报告")
+    parser = argparse.ArgumentParser(description="只读复核已发布 CSV 和 Parquet 的公告休市日期；不更新质量报告")
     parser.add_argument("--dataset-id", help="仅复核指定的已发布数据版本 ID")
     args = parser.parse_args(argv)
 

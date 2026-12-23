@@ -17,6 +17,7 @@ dependencies = [
   "celery[redis]==5.4.0",
   "python-multipart==0.0.20",
   "PyJWT==2.10.1",
+  "duckdb==2.0.1",
 ]
 
 [project.optional-dependencies]

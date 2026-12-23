@@ -30,6 +30,18 @@ class StorageAuditTests(unittest.TestCase):
         self.engine.dispose()
         self.temp_dir.cleanup()
 
+    def test_orphan_parquet_excludes_task_matrices_and_registered_snapshots(self):
+        with Session(self.engine) as session:
+            ds = import_csv(session, content=CSV, source_filename="a.csv", dataset_key="prices",
+                            name="行情", data_root=self.root)
+            extra = Path(ds.storage_uri).with_name("extra.parquet")
+            extra.write_bytes(b"orphan")
+            matrix = self.root / "artifacts" / "run" / "observations.parquet"
+            matrix.parent.mkdir(parents=True)
+            matrix.touch()
+            self.assertEqual(audit_dataset_storage(session, self.root)["issues"],
+                             [{"kind": "unreferenced_file", "path": str(extra.resolve())}])
+
     def test_reports_changed_missing_and_unreferenced_files_without_modifying_them(self):
         with Session(self.engine) as session:
             first = import_csv(session, content=CSV, source_filename="a.csv", dataset_key="first_data", name="一", data_root=self.root)

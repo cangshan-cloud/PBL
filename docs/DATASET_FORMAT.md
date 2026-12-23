@@ -2,17 +2,27 @@
 
 ## 当前支持范围
 
-当前版本支持UTF-8编码的CSV日行情文件。上传成功后先生成不可变的草稿版本，管理员确认质量报告后再发布。研究任务只能引用已发布版本。
+当前版本支持 UTF-8 CSV 和单文件 Parquet 日行情。上传成功后先生成不可变的草稿版本，管理员确认质量报告后再发布。研究任务只能引用已发布版本。
 
 非标准的 Tushare、BaoStock 或中文字段 CSV 可在导入前使用 A 股数据适配器，见 [CN_DATA_ADAPTER.md](CN_DATA_ADAPTER.md)。
 
 单个文件默认不超过25MB，可通过环境变量`MAX_UPLOAD_BYTES`调整。
 
+## Parquet 行情与 DuckDB 查询
+
+在数据集页上传 [Parquet 样本](../data/sample/daily_prices.parquet)。沿用下方日行情字段规则，证券代码必须是字符串，交易日期可用 ISO 日期文本、DATE 或无时区零点时间戳。只接受平面表，最多 64 列、100 万行、1 万个行组，未压缩数据最多 256 MiB，展开字段合计最多 128 Mi 个字符。字段适配仅用于 CSV。
+
+新导入的两种格式都保留版本文件，另写入标准行情列的 ZSTD 快照 `prices.parquet`。质量报告 `columnar` 记录来源格式、行数、字节数、版本及 SHA-256。标准列只覆盖研究字段，额外来源列从原始预览查看。发布、查询与研究会校验版本文件和快照，损坏时阻止使用。旧 CSV 版本和封存的沪深 300 历史包继续沿用原读取路径。
+
+展开“质量与预览”，可选填证券代码和起止日期。登录后调用 `GET /api/v1/datasets/{dataset_id}/prices?symbol=000157.SZ&start=2024-01-02&end=2024-01-08&limit=20`，代码精确匹配，包含两端日期，结果按日期及证券代码排序。默认 20 行，最多 100 行。草稿仅管理员可查，无快照版本返回 409。查询参数由 DuckDB 绑定，客户端不能提交 SQL 或路径。
+
+任务中心可下载新任务的 `observations.parquet`，接口为 `GET /api/v1/research/tasks/{task_id}/observations.parquet`，限管理员和任务所属研究员。每行包含日期、证券代码、因子值和前瞻收益。组合另含 `raw_<因子名>` 原始分量。前瞻收益只用于检验，不能用于当期选股。旧任务不补写。
+
 ## 版本追溯与纠错
 
 从数据库迁移 `20261222_0005` 开始，管理员可以查看新增版本的创建人和首次发布人。重复发布不会改写首次发布人。旧记录缺少账号时显示“未记录”，研究员和只读账号收到的两个账号字段均为空。
 
-直接导入时，版本摘要对应实际接收的 CSV。启用字段适配时，`quality_report.adapter_report.source_sha256` 保存原始上传字节的摘要，`checksum` 标识实际用于计算的标准化文件。两者可能不同。复算使用版本文件，复查适配过程还需自行保管原文件。
+直接导入时，版本摘要对应实际接收的 CSV 或 Parquet。启用字段适配时，`quality_report.adapter_report.source_sha256` 保存原始上传字节的摘要，`checksum` 标识实际用于计算的标准化文件。两者可能不同。复算使用版本文件，复查适配过程还需自行保管原文件。
 
 文件含空字符、引号未闭合或字段超限时，接口返回 422，不创建草稿。若质量报告提供逐行问题，页面最多列出前 20 条。按提示修正日期、代码、价格等字段，使用适配器时重新预览，再导入和发布。通过格式检查不能证明数据授权或市场日历完整性。
 
@@ -80,7 +90,7 @@ trade_date,symbol,open,high,low,close,volume
 
 ## 存储巡检
 
-在项目根目录执行 `make audit-data`，或在 Compose 启动后执行 `docker compose exec api python -m app.services.storage_audit`。本机命令需使用与 API 相同的 `DATABASE_URL` 和 `DATA_ROOT`；若默认 SQLite 文件不存在，命令会报错而不会新建数据库。巡检检查所有数据版本的文件是否丢失、SHA-256 是否变化，并找出 `DATA_ROOT/<数据集>/<版本>/*.csv` 下未被数据库引用的文件；仓库自带的演示数据虽然位于 `DATA_ROOT` 外，仍会核对其文件和校验和。
+在项目根目录执行 `make audit-data`，或在 Compose 启动后执行 `docker compose exec api python -m app.services.storage_audit`。本机命令需使用与 API 相同的 `DATABASE_URL` 和 `DATA_ROOT`；若默认 SQLite 文件不存在，命令会报错而不会新建数据库。巡检检查所有数据版本的文件是否丢失、SHA-256 是否变化，并找出 `DATA_ROOT/<数据集>/<版本>/` 下未被数据库引用的 CSV 与 Parquet 文件；仓库自带的演示数据虽然位于 `DATA_ROOT` 外，仍会核对其文件和校验和。
 
 结果以 JSON 输出；无问题时退出码为 0，有问题为 1，本地 SQLite 数据库文件不存在时为 2。命令只报告问题，不自动删除、覆盖或修复文件。若发现未引用文件，先核对数据库备份和采集记录，再决定如何处理。
 

@@ -160,6 +160,7 @@ class RunResponse(BaseModel):
     factor_version_id: str
     factor_version: str
     code_version: str
+    observation_parquet: dict | None = None
     result: dict | None = None
 
 

@@ -264,3 +264,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .rolling-config .optimization-fields{grid-column:1/-1;display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));align-items:center;padding-top:14px;border-top:1px solid #e0e9e2}
 .strategy-table .chosen-method{background:#e9f4eb;font-weight:650;color:#16563c}
 .strategy-table{margin-bottom:12px}
+
+.price-query { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin:12px 0; }
+.price-query label { flex:1 1 150px; min-width:0; display:grid; gap:6px; }
+.price-query input { width:100%; min-width:0; }
+.dataset-list { grid-template-columns:minmax(0,1fr); }
+.dataset, .dataset .section-title > div, .dataset-preview, .field-quality span, .numeric-quality span { min-width:0; overflow-wrap:anywhere; }
+.dataset .section-title, .dataset-actions, .dataset-actions > div, .quality-summary { flex-wrap:wrap; gap:10px; }
+.dataset-actions > span { min-width:0; overflow-wrap:anywhere; }
+.dataset-preview .preview-scroll { max-width:100%; overflow-x:auto; }
+@media(max-width:600px) {
+  .dataset { padding:16px; }
+  .field-quality, .numeric-quality, .dataset-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .price-query label { flex-basis:100%; }
+}

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import DatasetVersion
+from app.services.columnar import snapshot_path
 from app.services.datasets import verify_dataset_file
 
 
@@ -14,6 +15,8 @@ def audit_dataset_storage(session: Session, data_root: Path) -> dict:
     """Read-only comparison of dataset records and files managed under DATA_ROOT."""
     records = list(session.scalars(select(DatasetVersion).order_by(DatasetVersion.id)))
     referenced = {Path(record.storage_uri).resolve() for record in records}
+    referenced.update(snapshot_path(record).resolve() for record in records
+                      if (record.quality_report or {}).get("columnar"))
     issues: list[dict[str, str]] = []
 
     for record in records:
@@ -31,7 +34,11 @@ def audit_dataset_storage(session: Session, data_root: Path) -> dict:
 
     root = data_root.resolve()
     if root.is_dir():
-        for path in sorted(root.glob("*/*/*.csv")):
+        for path in sorted(root.glob("*/*/*")):
+            if path.suffix not in {".csv", ".parquet"} or not path.is_file():
+                continue
+            if path.parent.parent == root / "artifacts" and path.name == "observations.parquet":
+                continue
             if path.resolve() not in referenced:
                 issues.append({"kind": "unreferenced_file", "path": str(path)})
 

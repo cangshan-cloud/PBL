@@ -11,7 +11,7 @@ export type DatasetWithWeekendQuality = {
   dataset_key: string;
   version: string;
   checksum?: string;
-  quality_report: { market_exposures?: MarketExposures; source?: string; dataset_kind?: string; columns?: string[]; weekend_date_count?: number; weekend_row_count?: number; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; announced_closure_calendar_version?: string; calendar_uncovered_years?: number[] };
+  quality_report: { columnar?: {source_format?:string}; market_exposures?: MarketExposures; source?: string; dataset_kind?: string; columns?: string[]; weekend_date_count?: number; weekend_row_count?: number; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; announced_closure_calendar_version?: string; calendar_uncovered_years?: number[] };
 };
 
 export function weekendDatasetAlerts<T extends DatasetWithWeekendQuality>(datasets: T[]): T[] {
@@ -35,16 +35,17 @@ export function importedCsvProvenanceNotice(dataset: DatasetWithWeekendQuality |
   if (!dataset || !Array.isArray(dataset.quality_report.columns) ||
       dataset.quality_report.dataset_kind === "hs300_bundle_v1" || isKnownSyntheticDemo(dataset) ||
       (dataset.dataset_key === "demo_daily" && dataset.quality_report.source === "bundled_demo")) return null;
+  const format = dataset.quality_report.columnar?.source_format === "parquet" ? "Parquet" : "CSV";
   const exposures = dataset.quality_report.market_exposures;
   if (exposures?.schema === "baostock_eastmoney_v1") {
     const warning = exposures.min_joint_residual_df < 5 ? "全样本联合中性化自由度偏低，结果可能受少数股票影响。" : "";
     const pool = exposures.selected_count === 50 ? "2024 年初沪深 300 固定抽样 50 只，可用 " +
       exposures.available_count + " 只。未随指数调仓。无估值记录的证券为 " + (exposures.unavailable_symbols?.join("、") || "无") + "。" : "";
-    return pool + "CSV 导入版本声明采用 BaoStock 后复权行情与东方财富逐日估值。" + exposures.industry_count + " 个行业，" +
+    return pool + format + " 导入版本声明采用 BaoStock 后复权行情与东方财富逐日估值。" + exposures.industry_count + " 个行业，" +
       exposures.matched_rows.toLocaleString("zh-CN") + " 行总市值按未复权收盘价与总股本核对，单位为人民币元。行业在历史当日是否已公开未经核实。" +
       warning + "请另核对来源、日历与授权。";
   }
-  return "CSV 导入版本：格式与已知日期异常检查不认证数据真实性、使用授权或完整交易日历；请核对原始来源和交易所记录。";
+  return format + " 导入版本：格式与已知日期异常检查不认证数据真实性、使用授权或完整交易日历；请核对原始来源和交易所记录。";
 }
 
 export function reportDatasetByIdentity<T extends DatasetWithWeekendQuality>(

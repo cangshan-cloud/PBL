@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
 import hashlib
 import json
 import re
@@ -19,13 +21,15 @@ from app.auth import authenticate, create_access_token, get_current_user, requir
 from app.models import DatasetVersion, Run, RunLog, RunStatus, User, UserRole
 from app.schemas import ComparisonRequest, CompositeResearchRequest, DatasetPreviewResponse, DatasetVersionResponse, HistoricalBundleRegistrationRequest, HistoricalResearchRequest, LoginRequest, ReportSummaryResponse, ResearchRequest, RunLogResponse, RunResponse, TokenResponse, UserCreateRequest, UserResponse, UserUpdateRequest
 from app.services.catalog import ensure_composite_factor, ensure_demo_catalog, ensure_factor_catalog
+from app.services import columnar
 from app.services.cn_csv_adapter import adapt_cn_stock_csv
 from app.services.datasets import (
     DatasetValidationError,
     get_dataset_version,
-    import_csv,
+    import_prices,
     list_dataset_versions,
     preview_dataset,
+    verify_dataset_file,
     publish_dataset_version,
     register_hs300_bundle,
 )
@@ -156,11 +160,13 @@ async def import_dataset(
             raise HTTPException(409, "导入文件与适配预览文件不一致，请重新预览")
     try:
         adapter_report = None
+        if normalize_cn_csv and (file.filename or "").lower().endswith(".parquet"):
+            raise DatasetValidationError("Parquet 使用标准字段，请关闭 CSV 适配")
         if normalize_cn_csv:
             adapted = adapt_cn_stock_csv(content)
             content = adapted.content
             adapter_report = {"adapter_report": {**adapted.report, "source_sha256": source_sha256}}
-        dataset = import_csv(
+        dataset = import_prices(
             session,
             content=content,
             source_filename=file.filename or "upload.csv",
@@ -221,6 +227,32 @@ def dataset_detail(dataset_id: str, user: User = Depends(get_current_user), sess
     if dataset is None:
         raise HTTPException(404, "数据版本不存在")
     return _dataset_response(dataset, user)
+
+
+@app.get("/api/v1/datasets/{dataset_id}/prices", response_model=DatasetPreviewResponse)
+def dataset_prices(dataset_id: str, symbol: str | None = None, start: date | None = None,
+                   end: date | None = None, limit: int = 20, user: User = Depends(get_current_user),
+                   session: Session = Depends(get_db)) -> dict:
+    dataset = get_dataset_version(session, dataset_id)
+    if not dataset:
+        raise HTTPException(404, "数据版本不存在")
+    if user.role != UserRole.ADMIN and dataset.status != "published":
+        raise HTTPException(403, "该版本尚未发布")
+    if not (dataset.quality_report or {}).get("columnar"):
+        raise HTTPException(409, "此版本没有 Parquet 行情快照")
+    if start and end and end < start:
+        raise HTTPException(422, "结束日期不能早于开始日期")
+    if not 1 <= limit <= 100:
+        raise HTTPException(422, "查询行数须为 1 至 100")
+    try:
+        verify_dataset_file(dataset)
+        fields, rows, count = columnar.query_prices(columnar.snapshot_path(dataset),
+                                                   (symbol or "").strip() or None, start, end, limit)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "行情文件缺失或校验失败") from exc
+    columns = [k for k in fields if k in dataset.quality_report["columns"]]
+    return dict(dataset_id=dataset.id, columns=columns, rows=[{k: r[k][:200] for k in columns} for r in rows],
+                preview_count=len(rows), total_rows=count, truncated=count > len(rows))
 
 
 @app.get("/api/v1/datasets/{dataset_id}/preview", response_model=DatasetPreviewResponse)
@@ -336,6 +368,26 @@ def download_reproducibility_bundle(task_id: str, user: User = Depends(get_curre
         media_type="application/json; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="factor-run-{task_id[:8]}.json"'},
     )
+
+
+@app.get("/api/v1/research/tasks/{task_id}/observations.parquet")
+def download_observations(task_id: str, user: User = Depends(require_roles(UserRole.ADMIN, UserRole.RESEARCHER)),
+                          session: Session = Depends(get_db)) -> Response:
+    run = _task_for_user(task_id, user, session)
+    artifact = next((a for a in run.artifacts if a.artifact_type == "observations"), None)
+    info = (artifact.content or {}).get("parquet") if artifact else None
+    if not info or not artifact.storage_uri:
+        raise HTTPException(404, "该任务未生成 Parquet 因子观测表")
+    try:
+        content = Path(artifact.storage_uri).with_name("observations.parquet").read_bytes()
+    except OSError as exc:
+        raise HTTPException(410, "因子观测表缺失") from exc
+    if hashlib.sha256(content).hexdigest() != info["sha256"]:
+        raise HTTPException(409, "因子观测表校验失败")
+    return Response(content, media_type="application/vnd.apache.parquet", headers={
+        "Content-Disposition": f'attachment; filename="observations-{run.id[:8]}.parquet"',
+        "X-Content-SHA256": info["sha256"],
+    })
 
 
 @app.get("/api/v1/research/tasks/{task_id}/historical-audit/{table}.csv")

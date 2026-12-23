@@ -1,5 +1,7 @@
 # 样例数据
 
+[daily_prices.parquet](daily_prices.parquet) 与下方 CSV 内容相同，日期为 DATE，代码为 VARCHAR，采用 ZSTD 压缩。用于对照测试两种导入路径。
+
 `daily_prices.csv` 是为工程联调生成的确定性数据，不是真实证券行情，不得用于研究结论。当前快照为 `demo_daily` 0.2.0，包含 20 只虚拟股票、120 个交易日、2,400 行。字段：
 
 | 字段 | 含义 |

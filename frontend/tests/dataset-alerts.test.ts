@@ -93,3 +93,9 @@ test("fixed-cohort notices disclose unavailable symbols instead of implying full
     } } });
   for (const text of ["50 只", "49 只", "600837.SH", "未随指数调仓"]) assert.ok(notice?.includes(text));
 });
+
+test("Parquet provenance is not labelled as CSV", () => {
+  const dataset = {id:"p",name:"typed",dataset_key:"daily",version:"1",
+    quality_report:{columns:["symbol","close","trade_date"],columnar:{source_format:"parquet"}}};
+  assert.match(importedCsvProvenanceNotice(dataset)!, /^Parquet /);
+});
