@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import datetime, timezone
-from decimal import Decimal
 import hashlib
 import io
 import json
@@ -22,10 +21,10 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from app.services.datasets import validate_csv  # noqa: E402
-from app.services.exposure_data import FIELDS, SCHEMA, DISCLOSURE  # noqa: E402
+from app.services.exposure_data import FIELDS, SCHEMA, DISCLOSURE, COLUMNS, parse_valuations  # noqa: E402
 
 URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
-COLUMNS = "SECUCODE,SECURITY_CODE,TRADE_DATE,BOARD_NAME,BOARD_CODE,TOTAL_MARKET_CAP,TOTAL_SHARES,CLOSE_PRICE"
+
 REPORT = "RPT_VALUEANALYSIS_DET"
 
 
@@ -38,30 +37,6 @@ def request_url(symbol: str, start: str, end: str) -> str:
         raise ValueError(f"invalid A-share symbol: {symbol}")
     query = f"""(SECURITY_CODE="{symbol[:6]}")(TRADE_DATE>='{start}')(TRADE_DATE<='{end}')"""
     return URL + "?" + urlencode(dict(reportName=REPORT, columns=COLUMNS, filter=query, pageSize=500))
-
-
-def parse_valuations(data: bytes, symbol: str) -> dict:
-    payload = json.loads(data, parse_float=Decimal)
-    result = payload.get("result") or {}
-    records = result.get("data")
-    if (payload.get("success") is not True or not isinstance(records, list) or not records
-            or result.get("count") != len(records) or result.get("pages") != 1):
-        raise ValueError(f"{symbol}: incomplete valuation response, use a shorter interval")
-    output = {}
-    for row in records:
-        if row.get("SECUCODE") != symbol or row.get("SECURITY_CODE") != symbol[:6]:
-            raise ValueError(f"{symbol}: provider returned a different security")
-        day = datetime.strptime(row["TRADE_DATE"], "%Y-%m-%d 00:00:00").date().isoformat()
-        if day in output:
-            raise ValueError(f"{symbol}: duplicate date {day}")
-        if any(row.get(key) is None for key in COLUMNS.split(",")):
-            raise ValueError(f"{symbol} {day}: incomplete valuation fields")
-        output[day] = {
-            "mv_symbol": symbol, "mv_date": day, "industry": str(row["BOARD_NAME"]).strip(),
-            "industry_code": str(row["BOARD_CODE"]), "total_mv": str(row["TOTAL_MARKET_CAP"]),
-            "mv_close": str(row["CLOSE_PRICE"]), "mv_shares": str(row["TOTAL_SHARES"]),
-        }
-    return output
 
 
 def combine(prices: bytes, raw: dict[str, bytes], *,

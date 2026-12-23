@@ -357,8 +357,14 @@ def register_hs300_bundle(session: Session, *, bundle_id: str, data_root: Path,
     ))
     if existing is not None:
         raise DatasetValidationError("历史数据包已注册")
+    extra = {}
+    if any(k.startswith("exposures/") for k in manifest["file_sha256"]):
+        from app.domain.historical_research import load_historical_bundle
+        from app.services.historical_exposures import load_exposures
+        _, members, _ = load_historical_bundle(manifest_path, verified["checksum"])
+        _, extra["historical_exposures"] = load_exposures(manifest_path, verified["checksum"], members)
     dataset = DatasetVersion(
-        dataset_key="hs300_2024", name="沪深300历史成分与行情（2024）",
+        dataset_key="hs300_2024", name="沪深300历史成分与行情（2024）" + (" · 行业市值" if extra else ""),
         version=version, market="CN_A", frequency="1d",
         start_date=date.fromisoformat(manifest["research_start"]),
         end_date=date.fromisoformat(manifest["research_end"]),
@@ -367,7 +373,7 @@ def register_hs300_bundle(session: Session, *, bundle_id: str, data_root: Path,
         source_filename="manifest.json", status="draft",
         created_by_username=created_by,
         quality_report={
-            "valid": True, "dataset_kind": "hs300_bundle_v1",
+            **extra, "valid": True, "dataset_kind": "hs300_bundle_v1",
             "bundle_id": bundle_id, "verified_files": verified["verified_files"],
             "member_trading_days": manifest["member_trading_days"],
             "member_rows": manifest["member_rows"],

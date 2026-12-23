@@ -230,3 +230,13 @@ test("optimization knobs bind only to optimized ordinary and historical submissi
   assert.equal(buildResearchConfiguration(plain).parameters?.max_weight, undefined);
   assert.equal(buildResearchConfiguration(plain).key, buildResearchConfiguration({...plain, maxWeight:.8}).key);
 });
+
+test("historical controls require a verified pack and change the result key", () => {
+  const input = { ...base, mode: "historical", historicalNeutralization: "industry_size" } as const;
+  assert.match(validateResearchConfiguration(input) ?? "", /行业市值/);
+  const active = { ...input, hasHistoricalExposures: true };
+  assert.equal(validateResearchConfiguration(active), null);
+  const result = buildResearchConfiguration(active);
+  assert.equal(result.parameters?.neutralization, "industry_size");
+  assert.notEqual(result.key, buildResearchConfiguration(input).key);
+});

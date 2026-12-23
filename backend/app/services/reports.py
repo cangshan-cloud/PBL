@@ -370,6 +370,12 @@ def _exposure_section(result: dict) -> str:
         return "<p>本次检验未控制行业或市值暴露。</p>"
     label = {"industry": "行业", "size": "对数总市值", "industry_size": "行业与对数总市值"}[info["mode"]]
     daily = info["daily"]
+    exposure = result.get("historical_exposures")
+    source = "分类与市值取自上传文件，需另核对历史时点和单位。"
+    if exposure:
+        gaps = "、".join(f"{code}（{days} 日）" for code, days in exposure["excluded_by_symbol"].items())
+        source = (f"全年成分日估值匹配 {exposure['matched_rows']} / {exposure['member_rows']}。"
+                  + (f"排除 {gaps}。" if gaps else "") + exposure["notice"])
     target = ("合成后的组合得分。成分 IC 和相关矩阵仍描述调整前的成分" if info["target"] == "composite"
               else "单因子得分")
     correlations = [abs(d["log_size_correlation"]) for d in daily if d["log_size_correlation"] is not None]
@@ -395,7 +401,7 @@ def _exposure_section(result: dict) -> str:
         f'单股行业合计 {sum(d["singleton_count"] for d in daily)} 个行业日。'
         f'截面或行业组内均值最大绝对值 {max(d["max_abs_group_mean"] for d in daily):.2e}。'
         + (f'残差与对数市值的日相关系数最大绝对值 {max(correlations):.2e}。' if correlations else "")
-        + '</p><p>分类与市值取自上传文件，需另核对历史时点和单位。因子得分的线性暴露被控制后，分组持仓仍可能有行业或规模偏离。</p>'
+        + f'</p><p>{html.escape(source)}因子得分的线性暴露被控制后，分组持仓仍可能有行业或规模偏离。</p>'
     )
 
 

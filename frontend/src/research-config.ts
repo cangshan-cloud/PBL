@@ -33,6 +33,8 @@ export type ResearchConfigurationInput = {
   sampleEnd: string;
   validationStart: string;
   historicalSplitEnabled?: boolean;
+  historicalNeutralization?: Neutralization;
+  hasHistoricalExposures?: boolean;
   sampleSymbols: string;
 };
 
@@ -55,7 +57,10 @@ export function validateResearchConfiguration(
     if (!Number.isInteger(window) || window < 20 || window > limit) return "训练窗口须为 20～" + limit + " 天的整数";
     if (!Number.isInteger(step) || step < 1 || step > 60) return "权重更新间隔须为 1～60 天的整数";
   }
-  if (input.mode === "historical") return null;
+  if (input.mode === "historical") {
+    return input.historicalNeutralization && input.historicalNeutralization !== "none" && !input.hasHistoricalExposures
+      ? "请选择含行业市值的历史包" : null;
+  }
   const control = input.neutralization ?? "none";
   if (input.datasetColumns && control !== "none") {
     const missing = [
@@ -128,6 +133,8 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
   } : {};
   const parameters: Record<string, unknown> | null = !datasetId ? null : mode === "historical"
     ? { dataset_version_id: datasetId, groups, ...weighting,
+        ...(input.hasHistoricalExposures && input.historicalNeutralization && input.historicalNeutralization !== "none"
+          ? { neutralization: input.historicalNeutralization } : {}),
         ...(input.historicalSplitEnabled ? { validation_start_date: "2024-07-01" } : {}) }
     : mode === "composite"
     ? { factors: [...input.compositeFactors], ...ordinary, ...weighting }

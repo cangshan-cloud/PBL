@@ -77,6 +77,10 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
         plan = result["walk_forward"]
         evidence.insert(0, f"仅统计 {len(plan['folds'])} 段滚动样本外信号，训练窗 {plan['training_window']} 日。")
         limitations.append("已实现的验证收益可进入下一轮训练，事后调参会引入选择偏差。")
+    if result.get("historical_exposures"):
+        exposure = result["historical_exposures"]
+        limitations.append(f"全年成分日估值匹配 {exposure['matched_rows']} / {exposure['member_rows']}。"
+                           + exposure["notice"])
     if result.get("market_exposures"):
         limitations.append("东方财富历史记录中的行业字段未核验当时可见性。固定样本存在选择偏差，勿外推到全市场。")
     if result.get("neutralization"):

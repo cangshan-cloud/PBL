@@ -1,9 +1,10 @@
 """Validate the auditable columns of the local A-share exposure import format."""
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 SCHEMA = "baostock_eastmoney_v1"
@@ -97,3 +98,30 @@ class ExposureCheck:
             "min_joint_residual_df": min(c.total() - len(c) - 1 for c in self.by_day.values()),
             "max_cap_difference_cny": float(self.max_difference),
         }
+
+
+COLUMNS = "SECUCODE,SECURITY_CODE,TRADE_DATE,BOARD_NAME,BOARD_CODE,TOTAL_MARKET_CAP,TOTAL_SHARES,CLOSE_PRICE"
+
+
+def parse_valuations(data: bytes, symbol: str) -> dict:
+    payload = json.loads(data, parse_float=Decimal)
+    result = payload.get("result") or {}
+    records = result.get("data")
+    if (payload.get("success") is not True or not isinstance(records, list) or not records
+            or result.get("count") != len(records) or result.get("pages") != 1):
+        raise ValueError(f"{symbol}: incomplete valuation response, use a shorter interval")
+    output = {}
+    for row in records:
+        if row.get("SECUCODE") != symbol or row.get("SECURITY_CODE") != symbol[:6]:
+            raise ValueError(f"{symbol}: provider returned a different security")
+        day = datetime.strptime(row["TRADE_DATE"], "%Y-%m-%d 00:00:00").date().isoformat()
+        if day in output:
+            raise ValueError(f"{symbol}: duplicate date {day}")
+        if any(row.get(key) is None for key in COLUMNS.split(",")):
+            raise ValueError(f"{symbol} {day}: incomplete valuation fields")
+        output[day] = {
+            "mv_symbol": symbol, "mv_date": day, "industry": str(row["BOARD_NAME"]).strip(),
+            "industry_code": str(row["BOARD_CODE"]), "total_mv": str(row["TOTAL_MARKET_CAP"]),
+            "mv_close": str(row["CLOSE_PRICE"]), "mv_shares": str(row["TOTAL_SHARES"]),
+        }
+    return output

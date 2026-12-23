@@ -8,6 +8,7 @@
 
 | ID | 日期 | 类型／状态 | 内容 | 记录 | 对应位置 |
 | --- | --- | --- | --- | --- | --- |
+| CHG-20261223-003 | 2026-12-23 | feature / verified on Mac | 沪深300历史动态池行业与市值中性化 | [记录](changes/2026-12-23-003-hs300-neutralization.md) | backend/app/services/historical_exposures.py、walk_forward.py、frontend/src/main.tsx 与四模块验收记录 |
 | CHG-20261223-002 | 2026-12-23 | feature / verified on Mac | 滚动 ICIR、单因子上限、相关性与两类换手惩罚、同样本策略对比 | [记录](changes/2026-12-23-002-weight-optimization.md) | `backend/app/domain/weight_optimizer.py`、`walk_forward.py`、`frontend/src/rolling-panel.tsx` 与四模块验收记录 |
 | CHG-20261223-001 | 2026-12-23 | feature / verified on Mac | 组合风险、最大回撤、夏普、波动率与等权样本超额检验 | [记录](changes/2026-12-23-001-portfolio-risk.md) | `backend/app/domain/portfolio_risk.py`、`frontend/src/RiskPanel.tsx`、风险校验和四模块验收记录 |
 | CHG-20261222-005 | 2026-12-22 | feature / verified on Mac | 沪深 300 历史动态池滚动训练、成分变更明细和逐股收益核对 | [记录](changes/2026-12-22-005-dynamic-hs300.md) | `backend/app/domain/historical_research.py`、`walk_forward.py`、`frontend/src/rolling-panel.tsx`、`tools/verify_dynamic_universe.py` 和四模块验收记录 |

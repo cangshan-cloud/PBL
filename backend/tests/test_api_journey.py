@@ -112,7 +112,7 @@ class ApiJourneyTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 400)
         self.assertIn("industry", missing.text)
         self.assertEqual(self.client.post("/api/v1/research/historical-tasks", headers=researcher,
-                                         json={"dataset_version_id": "test", "neutralization": "size"}).status_code, 422)
+                                         json={"dataset_version_id": "test", "neutralization": "size"}).status_code, 404)
         source = Path(__file__).resolve().parents[2] / "frontend/public/neutralization-demo.csv"
         upload = self.client.post("/api/v1/datasets/import", headers=admin,
                                   data={"dataset_key": "demo_exposure", "name": "合成行业变更样本"},
@@ -171,7 +171,7 @@ class ApiJourneyTests(unittest.TestCase):
                       "rebalance_interval": 4, "validation_start_date": "2024-07-01"}
         route = "/api/v1/research/historical-tasks"
         for changes, status in [({"training_window":117}, 400), ({"training_window":241}, 422),
-                                ({"neutralization":"size"}, 422), ({"rebalance_interval":0}, 422)]:
+                                ({"neutralization":"size"}, 400), ({"rebalance_interval":0}, 422)]:
             self.assertEqual(self.client.post(route, headers=headers, json={**params, **changes}).status_code, status)
         with patch("app.services.runs.load_historical_bundle", return_value=(days, members, bars)):
             response = self.client.post(route, headers=headers, json=params)

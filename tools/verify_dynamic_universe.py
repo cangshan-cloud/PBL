@@ -46,7 +46,8 @@ def check_day(calendar, index, roster, prices, saved):
 
 def verify(root: Path, artifact: Path, snapshot: Path):
     result = json.loads(snapshot.read_bytes())["result"]
-    universe = result["walk_forward"]["universe"]
+    plan = result.get("walk_forward")
+    universe = plan["universe"] if plan else None
     days = [r["calendar_date"] for r in read_csv(root / "prices_source/trade_calendar.csv")
             if r["is_trading_day"] == "1"]
     rosters = {d: {row["code"] for row in read_csv(root / "members_source/daily_rosters" / (d + ".csv"))}
@@ -61,19 +62,33 @@ def verify(root: Path, artifact: Path, snapshot: Path):
             if row["symbol"] in daily:
                 raise ValueError("duplicate observation")
             daily[row["symbol"]] = row["forward_return"]
-    start = result["walk_forward"]["folds"][0]["test_start"]
+    excluded = set()
+    if result.get("neutralization"):
+        for code in set.union(*rosters.values()):
+            source = root / "exposures" / (code[3:] + "." + code[:2].upper() + ".json")
+            payload = json.loads(source.read_bytes())
+            if payload.get("code") == 9201 and payload.get("success") is False and payload.get("result") is None:
+                excluded.add(code)
+            else:
+                dates = {row["TRADE_DATE"][:10] for row in payload["result"]["data"]}
+                if any(code in roster and d not in dates for d, roster in rosters.items()):
+                    raise ValueError(f"missing valuation: {code}")
+        gaps = {s: sum(s in day for day in rosters.values()) for s in excluded}
+        if result["historical_exposures"]["excluded_by_symbol"] != gaps:
+            raise ValueError("incorrect exposure exclusions")
+    start = plan["folds"][0]["test_start"] if plan else min(rosters)
     target = [d for d in rosters if d >= start]
     if not target or set(actual) - set(target) or target != [r["date"] for r in result["daily_coverage"]]:
         raise ValueError("incorrect out-of-sample dates")
     for d in target:
-        check_day(days, days.index(d), rosters[d], prices, actual.get(d, {}))
+        check_day(days, days.index(d), rosters[d] - excluded, prices, actual.get(d, {}))
     changes = []
     for previous, today in zip(rosters, list(rosters)[1:]):
         if rosters[today] != rosters[previous]:
             changes.append(dict(date=today, previous_date=previous,
                                 added=sorted(rosters[today] - rosters[previous]),
                                 removed=sorted(rosters[previous] - rosters[today])))
-    if changes != universe["changes"] or sum(map(len, actual.values())) != result["coverage"]:
+    if (universe is not None and changes != universe["changes"]) or sum(map(len, actual.values())) != result["coverage"]:
         raise ValueError("incorrect roster changes or coverage")
     return {"dates": len(target), "observations": result["coverage"], "changes": len(changes),
             "exit_labels": sum(len(set(actual.get(c["previous_date"], {})).intersection(c["removed"])) for c in changes),

@@ -91,7 +91,7 @@ class HistoricalResearchRequest(BaseModel):
     holding_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
     training_window: int = Field(default=60, ge=20, le=240, strict=True)
     rebalance_interval: int = Field(default=20, ge=1, le=60, strict=True)
-    neutralization: Literal["none"] = "none"
+    neutralization: Literal["none", "industry", "size", "industry_size"] = "none"
     dataset_version_id: str
     groups: int = Field(default=5, ge=2, le=10)
     validation_start_date: Literal["2024-07-01"] | None = None

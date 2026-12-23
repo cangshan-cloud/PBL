@@ -166,16 +166,14 @@ def summarize(plan, base, result):
     result["walk_forward"] = plan
 
 
-def historical_walk_forward(components, calendar, members, params):
+def historical_walk_forward(components, calendar, members, params, rows):
     """Fit on roster days only. The post-year calendar supplies the final label."""
     dates = sorted(members)
     if not dates or [day for day in calendar if dates[0] <= day <= dates[-1]] != dates:
         raise ValueError("历史股票池缺少市场日成分，无法滚动训练")
-    if params.get("neutralization", "none") != "none":
-        raise ValueError("历史包缺少行业和市值暴露")
     positions = {day: i for i, day in enumerate(calendar)}
-    scores, _, diagnostics, plan, base = walk_forward(
-        components, [], positions, {**params, "end_date": str(dates[-1])})
+    scores, controls, diagnostics, plan, base = walk_forward(
+        components, rows, positions, {**params, "end_date": str(dates[-1])})
     changes = []
     for previous, day in zip(dates, dates[1:]):
         added, removed = members[day] - members[previous], members[previous] - members[day]
@@ -187,4 +185,40 @@ def historical_walk_forward(components, calendar, members, params):
         "candidate_count": sum(map(len, members.values())), "changes": changes,
         "oos_members": len({x.symbol for x in scores}),
     }
-    return scores, diagnostics, plan, base
+    return scores, controls, diagnostics, plan, base
+
+
+
+def historical_scores(components, calendar, members, params, rows):
+    controlled = params.get("neutralization", "none") != "none"
+    if controlled:
+        available = {(r.trade_date, r.symbol) for r in rows}
+        components = {k: [x for x in items if (x.trade_date, x.symbol) in available]
+                      for k, items in components.items()}
+    if params.get("weighting", "equal") != "equal":
+        return historical_walk_forward(components, calendar, members, params, rows)
+    weights = dict.fromkeys(components, 1 / len(components))
+    if not controlled:
+        scores, diag = combine_factor_observations(components, weights)
+        return scores, None, diag, None, None
+
+    # Preserve suspended next-day securities in both standardization and OLS.
+    indexed = {k: _transform(items, params) for k, items in components.items()}
+    common = sorted(set.intersection(*(set(m) for m in indexed.values())))
+    first = next(iter(indexed.values()))
+    equal = [replace(first[s], factor=fmean(m[s].factor for m in indexed.values())) for s in common]
+    scores, (baseline, info) = prepare_signal(equal, rows, params, True)
+    _, diag = combine_factor_observations({k: _labeled(m.values()) for k, m in indexed.items()},
+                                          weights, winsorize=False, standardize=False)
+    diag["component_preprocessing"] = dict(winsorize=True, standardize=True, method="MAD", mad_scale=3.)
+    return _labeled(scores), (_labeled(baseline), info), diag, None, None
+
+
+def add_historical_controls(result, controls, report, groups):
+    if controls:
+        baseline, info = controls
+        raw = evaluate(baseline, groups, winsorize=False, standardize=False, transaction_cost_bps=10.)
+        info.update(paired_summary(raw, result))
+        result["neutralization"] = info
+        result["historical_exposures"] = report
+        result["preprocessing"] = {**result["preprocessing"], "neutralization": info["mode"]}
