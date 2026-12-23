@@ -22,7 +22,7 @@ from app.services.historical_exposures import load_exposures
 from app.services.benchmark import load_benchmark
 from app.services import multiyear
 from app.domain.execution import simulate
-from app.schemas import ExecutionConfig
+from app.schemas import ExecutionConfig, ScreeningConfig
 from app.domain.walk_forward import historical_scores, add_historical_controls, walk_forward, summarize
 from app.domain.time_split import evaluate_time_split
 from app.models import Artifact, DatasetVersion, Experiment, FactorVersion, Run, RunLog, RunStatus
@@ -305,6 +305,10 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
         if parameters.get("inverted_factors") is not None or (
                 parameters.get("factors") is not None and parameters.get("factors") != list(windows)):
             raise ValueError("请切换到自选因子方案")
+    if parameters.get("screening") is not None:
+        if choice != "custom" or len(windows) < 2 or not validation_start:
+            raise ValueError("筛选需要自选至少两个因子并设置跨年验证起点")
+        years["screening"] = ScreeningConfig.model_validate(parameters["screening"]).model_dump()
     parameters["factors"] = list(windows)
     weighting, rolling = _weighting(parameters, limit)
     if set(windows).intersection(financial.FACTORS) and (not multi or not dataset.quality_report.get("financial")):

@@ -259,6 +259,38 @@ def _enhancement_section(sim):
             f"共 {len(sim['daily']) - 1} 个收益日。</p><p>{html.escape(data['notice'])}</p>")
 
 
+def _screening_section(result):
+    data = (result.get("composite") or {}).get("screening")
+    if not data:
+        return ""
+    from app.domain.historical_research import CUSTOM_NAMES
+
+    def label(key):
+        return html.escape(CUSTOM_NAMES.get(key, key))
+
+    picks = "、".join(("反向" if k in data["inverted"] else "正向") + label(k)
+                     for k in data["selected"]) or "无入选因子"
+    rows = []
+    for item in data["factors"]:
+        m = item["omission"]
+        peer = label(item["peer"]) if item["peer"] else "—"
+        rows.append(f"""<tr><td>{label(item['key'])}</td><td>{item['train_days']}</td>
+<td>{_fmt(item['rank_ic'])}</td><td>{html.escape(item['reason'])}</td><td>{peer} {_fmt(item['correlation'])}</td>
+<td>{m['days']}</td><td>{_fmt(m['full_ic'])}</td><td>{_fmt(m['variant_ic'])}</td>
+<td>{_fmt(m['delta_ic'])}</td><td>{_fmt(m['delta_bp'])}</td></tr>""")
+    s = data["shortlist"]
+    return f"""<h2>智能因子筛选与边际贡献</h2>
+<p>训练 {data['train_start']} 至 {data['train_end']}，隔离 {data['embargo']}，验证 {data['test_start']} 至 {data['test_end']}。</p>
+<p>按中性化前单项日 Rank IC 均值绝对值降序，至少 {data['minimum_days']} 个有效日，非零且达到 {data['min_abs_rank_ic']}。
+与已选项日秩相关绝对值均值不超过 {data['max_correlation']}。按训练符号定向，冻结等权候选为 {picks}。</p>
+<p>验证期配对 {s['days']} 日，原组合与候选 Rank IC 分别为 {_fmt(s['full_ic'])}、{_fmt(s['variant_ic'])}，
+日均多空毛收益分别为 {_fmt(s['full_bp'])}、{_fmt(s['variant_bp'])} bp。</p>
+<table><thead><tr><th>因子</th><th>训练日</th><th>训练 Rank IC</th><th>决策</th><th>对照项及相关度</th>
+<th>配对日</th><th>原 Rank IC</th><th>剔除后</th><th>Δ Rank IC</th><th>Δ 毛收益 bp</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
+<p>固定原组合样本与各期权重，逐项剔除后按绝对权重和归一并沿用原中性化。差值为原组合减剔除组合，仅统计双方有效日。
+毛收益指每日最高组减最低组，未扣费用，不代表账户盈亏。筛选不更改原回测。</p>"""
+
+
 def _annual_section(result):
     if not result.get("annual_breakdown"):
         return ""
@@ -674,6 +706,7 @@ body{{font-family:Inter,'PingFang SC','Microsoft YaHei',sans-serif;color:#173128
 {demo_disclosure}
 <h2>一、研究摘要</h2><div class="grid"><div class="metric">有效观测<b>{int(result.get('coverage', 0))}</b></div><div class="metric">IC均值<b>{_fmt(result.get('ic_mean'))}</b></div><div class="metric">Rank IC<b>{_fmt(result.get('rank_ic_mean'))}</b></div><div class="metric">ICIR（未年化）<b>{_fmt(result.get('icir'))}</b></div><div class="metric">IC为正比例<b>{_fmt(result.get('ic_positive_ratio'), True)}</b></div><div class="metric">毛多空累计收益<b>{_fmt(result.get('long_short_total_return'), True)}</b></div><div class="metric">成本后多空累计收益<b>{_fmt(result.get('long_short_net_total_return'), True)}</b></div><div class="metric">单边成本假设<b>{_fmt(result.get('transaction_cost_bps'))} bps</b></div><div class="metric">多空日均毛收益<b>{_fmt(result.get('long_short_mean'), True)}</b></div><div class="metric">多空平均双边换手<b>{_fmt(result.get('long_short_turnover'), True)}</b></div><div class="metric">头部组换手率<b>{_fmt(result.get('top_group_turnover'), True)}</b></div></div>
 {_research_brief(result)}
+{_screening_section(result)}
 {_annual_section(result)}
 {_execution_section(result)}
 {_risk_section(result)}

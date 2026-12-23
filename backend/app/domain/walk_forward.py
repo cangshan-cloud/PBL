@@ -5,6 +5,7 @@ from itertools import combinations
 from math import ceil, isfinite, isnan
 from statistics import fmean
 
+from app.domain.screening import analyze
 from app.domain.weight_optimizer import fit_icir, options, training_turnover
 from app.domain.composite import combine_factor_observations
 from app.domain.neutralization import paired_summary, prepare_signal
@@ -120,8 +121,11 @@ def walk_forward(components, rows, positions, params, *, signals=None):
     if controls:
         controls = (_labeled(controls[0]), controls[1])
     oos = {k: _labeled([x for x in m.values() if x.trade_date >= days[first]]) for k, m in indexed.items()}
+    screening = analyze(indexed, common, days, rows, params, scores, folds) if params.get("screening") else None
     del indexed, common, by_day
     _, diag = combine_factor_observations(oos, dict.fromkeys(keys, 1.), winsorize=False, standardize=False)
+    if screening:
+        diag["screening"] = screening
     clip = params.get("winsorize", True)
     diag.update(method=method, weights={}, component_preprocessing={
         "winsorize": clip, "standardize": True, "method": "MAD" if clip else "none",
@@ -241,8 +245,11 @@ def historical_scores(components, calendar, members, params, rows, *, signals=No
         baseline, info = controls
         controls = (_labeled(baseline), info)
     labeled_components = {k: _labeled(m.values()) for k, m in indexed.items()}
+    screening = analyze(indexed, common, sorted(members), rows, params, scores) if params.get("screening") else None
     del indexed, first, common
     _, diag = combine_factor_observations(labeled_components, weights, winsorize=False, standardize=False)
+    if screening:
+        diag["screening"] = screening
     diag["component_preprocessing"] = dict(winsorize=True, standardize=True, method="MAD", mad_scale=3.)
     return _labeled(scores), controls, diag, None, None
 

@@ -3,6 +3,7 @@ import { csvQualityIssues, prepareAdapterImportBody } from "./adapter-upload";
 import { type MarketExposures, adapterCalendarDetails, calendarDatasetAlerts, importedCsvProvenanceNotice, isKnownSyntheticDemo, reportCalendarRiskNotice, reportDatasetByIdentity, selectedWeekendDatasetAlert, weekendDatasetAlerts } from "./dataset-alerts";
 import { downloadDisclosedReport } from "./report-download";
 import { createRoot } from "react-dom/client";
+import { ScreeningPanel, type Screening } from "./ScreeningPanel";
 import { mixedNames, mixedKeys, weightingNames, type Weighting, controlNames, type Neutralization, buildResearchConfiguration, longShortGroupLabel, resultForConfiguration, validateResearchConfiguration } from "./research-config";
 import { latestResearchTask, pollResearchTask } from "./research-task";
 import { resolveCurrentComparison } from "./comparison-request";
@@ -30,7 +31,7 @@ import { RollingPanel, type RollingPlan } from "./rolling-panel";
 import "./styles.css";
 import "./layout.css";
 
-type CompositeResult = { method: string; weights: Record<string, number>; component_coverage: Record<string, number>; common_coverage: number; component_ic?: ComponentIcRow[]; correlation_matrix: { left: string; right: string; correlation: number | null }[] };
+type CompositeResult = { screening?: Screening; method: string; weights: Record<string, number>; component_coverage: Record<string, number>; common_coverage: number; component_ic?: ComponentIcRow[]; correlation_matrix: { left: string; right: string; correlation: number | null }[] };
 type HistoricalAudit = Record<string, { totals: Record<string, number>; daily: { date: string; [key: string]: string | number }[]; unlabeled_signals: { date: string; symbol: string; factor: number; next_market_date: string | null; reason: string }[] }>;
 type ExposureSummary = {
   mode: Neutralization; paired_days: number;
@@ -333,6 +334,9 @@ function App() {
   const [turnoverPenalty, setTurnoverPenalty] = React.useState(.5);
   const [trainingWindow, setTrainingWindow] = React.useState(60);
   const [rebalanceInterval, setRebalanceInterval] = React.useState(20);
+  const [screening, setScreening] = React.useState(false);
+  const [minIC, setMinIC] = React.useState("0.01");
+  const [maxCorr, setMaxCorr] = React.useState("0.8");
   const [chosen, setChosen] = React.useState<string[]>(mixedKeys);
   const [reversed, setReversed] = React.useState<string[]>(["pe","pb"]);
   const [financialChoice, setFinancialChoice] = React.useState("price");
@@ -454,6 +458,8 @@ function App() {
     validationStart,
     historicalSplitEnabled: canSplit && historicalSplitEnabled,
     historicalFactorSet,
+    screening: researchMode === "historical" && custom && screening && canSplit && chosen.length >= 2
+      ? {min_abs_rank_ic: minIC.trim() ? Number(minIC) : NaN, max_correlation:Number(maxCorr)} : undefined,
     historicalFactors: custom ? chosen : undefined,
     historicalInverted: custom ? reversed.filter(k => chosen.includes(k)) : undefined,
     historicalYears: multiYear ? {start:firstYear, end:lastYear, validation:splitYear} : undefined,
@@ -969,7 +975,7 @@ function App() {
           <div><label htmlFor="first-year">起始年</label><select id="first-year" value={firstYear} onChange={e => setFirstYear(Number(e.target.value))}>{years.map(y => <option disabled={y > lastYear} key={y}>{y}</option>)}</select></div>
           <div><label htmlFor="last-year">结束年</label><select id="last-year" value={lastYear} onChange={e => setLastYear(Number(e.target.value))}>{years.map(y => <option disabled={y < firstYear} key={y}>{y}</option>)}</select></div>
           {canSplit && historicalSplitEnabled && <div><label htmlFor="split-year">验证起始年</label><select id="split-year" value={splitYear} onChange={e => setValidationYear(Number(e.target.value))}>{years.filter(y => y > firstYear && y <= lastYear).map(y => <option key={y}>{y}</option>)}</select></div>}
-        </> : <div><label>研究期间</label><strong>2024 年按日历史成分</strong></div>}<div><label htmlFor="groups">分组数量</label><input id="groups" type="number" min="2" max="10" value={groups} onChange={event => setGroups(Number(event.target.value))} /></div><div><label htmlFor="historical-split">{rolling ? "固定样本外起点" : "研究期／验证期 IC"}</label><input id="historical-split" type="checkbox" disabled={!canSplit} checked={canSplit && historicalSplitEnabled} onChange={event => setHistoricalSplitEnabled(event.target.checked)} /><small>{multiYear ? (!canSplit ? "跨年研究可设置验证起点。" : rolling ? "勾选后从验证年首个交易日开始样本外评估，否则训练并隔离 1 日后开始。" : "按验证年切分 IC，隔离前一信号日，账户仍覆盖整个研究期。") : rolling ? "勾选后从 2024-07-01 开始，否则满训练窗并隔离 1 日后开始。仅汇总样本外表现。" : "可选：固定从 2024-07-01 开始验证，隔离此前最近一个信号日；不改变全年分组和多空结果。"}</small></div></section>
+        </> : <div><label>研究期间</label><strong>2024 年按日历史成分</strong></div>}<div><label htmlFor="groups">分组数量</label><input id="groups" type="number" min="2" max="10" value={groups} onChange={event => setGroups(Number(event.target.value))} /></div><div><label htmlFor="historical-split">{rolling ? "固定样本外起点" : "研究期／验证期 IC"}</label><input id="historical-split" type="checkbox" disabled={!canSplit} checked={canSplit && historicalSplitEnabled} onChange={event => {setHistoricalSplitEnabled(event.target.checked); if (!event.target.checked) setScreening(false);}} /><small>{multiYear ? (!canSplit ? "跨年研究可设置验证起点。" : rolling ? "勾选后从验证年首个交易日开始样本外评估，否则训练并隔离 1 日后开始。" : "按验证年切分 IC，隔离前一信号日，账户仍覆盖整个研究期。") : rolling ? "勾选后从 2024-07-01 开始，否则满训练窗并隔离 1 日后开始。仅汇总样本外表现。" : "可选：固定从 2024-07-01 开始验证，隔离此前最近一个信号日；不改变全年分组和多空结果。"}</small></div></section>
       {custom && <section className="card mix-panel">
         <div className="section-title"><div><p className="eyebrow">FACTOR SELECTION</p>
           <h2>自选因子 · {chosen.length} / 8</h2></div>
@@ -988,6 +994,18 @@ function App() {
         <p>{!chosen.length ? "请至少选择一个因子。" : financialSingle ? "单项检验，保留上方选定的方向。" :
           rolling ? "滚动权重基于选定方向训练，负权重会再次反转信号。" : "等权组合，每项权重 " + (100/chosen.length).toFixed(2) + "%。"}
           正向沿用因子定义，反向取相反数。仅使用所选因子均有效的样本。</p>
+      </section>}
+      {custom && researchMode === "historical" && <section className="mix-panel filter-settings">
+        <label><input id="screening" type="checkbox" disabled={!canSplit || chosen.length < 2}
+          checked={screening && canSplit && chosen.length >= 2} onChange={e=>{
+            setScreening(e.target.checked);
+            if (e.target.checked) setHistoricalSplitEnabled(true);
+          }}/> 智能因子筛选与边际贡献</label>
+        <p>选择至少两个因子和两个年份。启用后按上方验证起始年切分，训练期确定候选，验证期逐项剔除。原回测保持不变。</p>
+        {screening && canSplit && chosen.length >= 2 && <div className="filter-limits">
+          <label>训练期 |平均 Rank IC| 下限<input type="number" min="0" max="1" step="0.001" value={minIC} onChange={e=>setMinIC(e.target.value)}/></label>
+          <label>日均绝对秩相关上限<input type="number" min="0.001" max="1" step="0.001" value={maxCorr} onChange={e=>setMaxCorr(e.target.value)}/></label>
+        </div>}
       </section>}
       {financial && historicalFactorSet !== "price" && (!custom || mixedKeys.slice(4).some(k=>chosen.includes(k))) && <div className="notice">
         <strong>{financial.symbols} 只股票 · {financial.reports.toLocaleString()} 条公告记录</strong>
@@ -1065,6 +1083,9 @@ function App() {
       {!!task?.result?.daily_coverage?.length && <DailyCoverageTable key={task.id} runId={task.id} rows={task.result.daily_coverage} candidateCoverage={task.result.candidate_coverage} coverage={task.result.coverage} coverageRatio={task.result.coverage_ratio} zeroObservationDays={task.result.zero_observation_days} />}
       {task?.result && <SavedSeriesCharts runId={task.id} result={task.result} onDownloadLongShort={downloadLongShort} onDownloadGroupNav={downloadGroupNav} />}
       {task?.result?.composite && <section className="card composite-result"><div className="section-title"><div><p className="eyebrow">COMPOSITE DIAGNOSTICS</p><h2>多因子合成诊断</h2></div><strong>共同样本 {task.result.composite.common_coverage}</strong></div><div className="weight-list">{Object.entries(task.result.composite.weights).map(([key, value]) => <span key={key}><b>{factorName(key)}</b>{number(value, true)}<small>原始覆盖 {task.result!.composite!.component_coverage[key]}</small></span>)}</div><ComponentIcTable rows={task.result.composite.component_ic} factorName={factorName} /><h3>因子相关矩阵</h3><div className="correlation-table">{task.result.composite.correlation_matrix.map(item => <span key={`${item.left}-${item.right}`}><b>{factorName(item.left)} × {factorName(item.right)}</b>{number(item.correlation)}</span>)}</div></section>}
+      {task?.result?.composite?.screening && <ScreeningPanel data={task.result.composite.screening} apply={data=>{
+        setChosen(data.selected); setReversed(data.inverted); setHistoricalMethod("equal"); setScreening(false);
+      }}/>}
       {task?.result && <AnnualPanel result={task.result} />}
       {task?.result?.historical_exposures && <HistoricalCoverage data={task.result.historical_exposures} />}
       {task?.result?.neutralization && <ExposurePanel data={task.result.neutralization} />}
@@ -1111,6 +1132,7 @@ function App() {
           <div className="repro-grid"><span><label>数据版本</label><b>{selectedTask.dataset_version}</b><small>{selectedTask.dataset_version_id}</small></span><span><label>因子版本</label><b>{selectedTask.factor_version}</b><small>{selectedTask.factor_version_id}</small></span><span><label>代码版本</label><b>{selectedTask.code_version}</b><small>实验创建时固定</small></span><span><label>执行时间</label><b>{formatTime(selectedTask.started_at)}</b><small>结束：{formatTime(selectedTask.finished_at)}</small></span></div>
           <h3>研究参数</h3><pre>{JSON.stringify(selectedTask.parameters, null, 2)}</pre>
           {selectedTask.result && <div className="task-actions task-series-export"><button className="secondary" onClick={() => saveBlobAsFile(new Blob([icSeriesCsv(selectedTask.id, selectedTask.result!.ic_series)], { type: "text/csv;charset=utf-8" }), icSeriesFilename(selectedTask.id))}>下载每日 IC CSV</button><button className="secondary" onClick={() => downloadLongShort(selectedTask.id, selectedTask.result!)}>下载多空逐日 CSV</button><button className="secondary" onClick={() => downloadGroupNav(selectedTask.id, selectedTask.result!)}>下载各组逐日净值 CSV</button><small>按各自有效日期导出原值，空值不补零；与当前 Run 的复现包同源。</small></div>}
+          {selectedTask.result?.composite?.screening && <ScreeningPanel data={selectedTask.result.composite.screening}/>}
           {selectedTask.result && <AnnualPanel result={selectedTask.result} />}
           {selectedTask.result && <details className="task-series-charts" key={selectedTask.id}><summary>查看此 Run 的逐日曲线</summary><p>仅回看该 Run 保存的 IC、多空和各组净值；毛／成本后口径与上方下载文件一致，不重新运行研究。</p><SavedSeriesCharts runId={selectedTask.id} result={selectedTask.result} onDownloadLongShort={downloadLongShort} onDownloadGroupNav={downloadGroupNav} showActions={false} includeDistribution={false} /></details>}
           {selectedTask.result && <><div className="compact-metrics"><span><label>有效观测</label><b>{selectedTask.result.coverage}</b></span><span><label>IC均值</label><b>{number(selectedTask.result.ic_mean)}</b></span><span><label>Rank IC</label><b>{number(selectedTask.result.rank_ic_mean)}</b></span><span><label>ICIR</label><b>{number(selectedTask.result.icir)}</b></span><span><label>毛多空收益</label><b>{number(selectedTask.result.long_short_total_return, true)}</b></span><span><label>成本后多空收益</label><b>{number(selectedTask.result.long_short_net_total_return, true)}</b></span></div><h3>分组平均收益</h3><div className="bars">{selectedTask.result.group_returns.map(item => <div className="bar-row" key={item.group}><span>Q{item.group}</span><div><i style={{width: `${Math.min(100, Math.abs(item.mean_return) * 4000 + 8)}%`}} /></div><strong>{number(item.mean_return, true)}</strong></div>)}</div></>}

@@ -79,6 +79,17 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
         limitations.append("已实现的验证收益可进入下一轮训练，事后调参会引入选择偏差。")
     if result.get("selection_notice"):
         evidence.append(result["selection_notice"])
+    screening = (result.get("composite") or {}).get("screening")
+    if screening:
+        pair = screening["shortlist"]
+        evidence.append(f"训练期入选 {len(screening['selected'])}/{len(screening['factors'])} 项，"
+                        f"验证期原组合与等权候选配对 {pair['days']} 日。")
+        if pair["days"]:
+            evidence.append(f"原组合与候选的 Rank IC 分别为 {_fmt(pair['full_ic'])} 和 {_fmt(pair['variant_ic'])}，"
+                            f"日均多空毛收益分别为 {pair['full_bp']:.2f} 和 {pair['variant_bp']:.2f} bp。")
+            if pair["delta_ic"] * pair["delta_bp"] < 0:
+                evidence.append("排序能力与多空毛收益的变化方向相反。")
+        limitations.append("候选同时改变成分、方向或权重。逐项剔除固定其余相对权重，边际差值不可相加，也不代表账户收益。")
     if result.get("financial_notice"):
         limitations.append(result["financial_notice"])
     if result.get("historical_exposures"):

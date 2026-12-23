@@ -305,3 +305,15 @@ test("custom history normalizes selection order, preserves signs and checks the 
   assert.equal(validateResearchConfiguration({...base,mode:"composite",compositeFactors:keys}),null);
   assert.ok(validateResearchConfiguration({...base,mode:"composite",compositeFactors:[...keys,"market_cap"]}));
 });
+
+test("screening requires multiple factors, a fixed split and valid thresholds", () => {
+  const input = {...base,mode:"historical" as const,historicalFactorSet:"custom",historicalSplitEnabled:true,
+    historicalYears:{start:2023,end:2025,validation:2025},historicalFactors:["pe","roe"],
+    screening:{min_abs_rank_ic:.01,max_correlation:.8}};
+  assert.equal(validateResearchConfiguration(input),null);
+  assert.deepEqual(buildResearchConfiguration(input).parameters?.screening,input.screening);
+  assert.notEqual(buildResearchConfiguration(input).key,buildResearchConfiguration({...input,screening:undefined}).key);
+  for (const change of [{historicalFactors:["roe"]},{historicalSplitEnabled:false},{historicalYears:undefined},
+    {screening:{min_abs_rank_ic:NaN,max_correlation:1}},{screening:{min_abs_rank_ic:0,max_correlation:0}}])
+    assert.ok(validateResearchConfiguration({...input,...change}));
+});

@@ -80,3 +80,9 @@ class MixedHistoryTests(unittest.TestCase):
             self.assertEqual(stored["inverted_factors"], ["pe","pb"])
             self.assertEqual(len(stored["components"]), 8)
             self.assertEqual(create_historical_run(session,stored).experiment.parameters, stored)
+            with self.assertRaisesRegex(ValueError, "跨年验证"):
+                create_historical_run(session, dict(params, screening={}))
+            screened = create_historical_run(session, dict(params, screening={}, validation_start_date="2025-01-01"))
+            config = screened.experiment.parameters
+            self.assertEqual(config["screening"], {"min_abs_rank_ic":.01, "max_correlation":.8})
+            self.assertEqual(create_historical_run(session, config).experiment.parameters, config)

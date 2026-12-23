@@ -23,7 +23,7 @@ from app.domain.weight_optimizer import options
 from app.services.historical_exposures import load_exposures
 from app.services.benchmark import load_benchmark
 from app.domain.execution import simulate
-from app.schemas import ExecutionConfig
+from app.schemas import ExecutionConfig, ScreeningConfig
 from app.domain.walk_forward import historical_scores, add_historical_controls, summarize
 from app.domain.time_split import evaluate_time_split
 from app.services import multiyear
@@ -33,9 +33,11 @@ from tools.verify_reproducibility_export import load_verified_export
 
 def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
                      validation_start_date: str | None = None, rolling_params: dict | None = None, neutralization: str = "none",
-                     execution: dict | None = None, years=None, choice="price", selection=None) -> dict:
+                     execution: dict | None = None, years=None, choice="price", selection=None, screening=None) -> dict:
     calendar, members, bars = load_historical_bundle(manifest_path, manifest_checksum)
     parameters = rolling_params or {"neutralization": neutralization, "factor_set": choice}
+    if screening:
+        parameters = dict(parameters, groups=groups, validation_start_date=validation_start_date, screening=screening)
     rows, report = [], None
     signals = [] if execution else None
     industry_names = {}
@@ -161,11 +163,15 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         expected_parameters["neutralization"] = parameters["neutralization"]
     if validation_start is not None:
         expected_parameters["validation_start_date"] = validation_start if multi else "2024-07-01"
+    if "screening" in parameters and choice == "custom" and len(windows) > 1 and validation_start:
+        expected_parameters["screening"] = ScreeningConfig.model_validate(parameters["screening"]).model_dump()
     if (task["status"] != "success" or task["dataset_version_id"] != dataset["id"] or
             type(groups) is not int or not 2 <= groups <= 10 or
             parameters != expected_parameters):
         raise ValueError("unsupported historical task configuration")
     config = {"rolling_params": parameters} if rolling else {}
+    if "screening" in parameters:
+        config["screening"] = parameters["screening"]
     if "execution" in parameters:
         config["execution"] = parameters["execution"]
     if not rolling and "neutralization" in parameters:

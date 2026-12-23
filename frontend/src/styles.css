@@ -32,3 +32,11 @@
 .mix-item button { box-shadow: none; background: #dceadb; color: #214c38; white-space: nowrap; }
 .mix-item button[aria-pressed=true] { background: #fbeacb; color: #794717; }
 .mix-panel > p { margin: 10px 0 0; color: #52685a; font-size: 13px; line-height: 1.6; }
+
+.filter-settings input[type=checkbox] {width:auto; vertical-align:middle}
+.filter-limits {display:flex; flex-wrap:wrap; gap:16px}
+.filter-limits label {flex:1 1 190px}
+.screening-results {min-width:0; max-width:100%}
+.screen-table {overflow-x:auto; margin:12px 0}
+.screen-table :is(td,th) {white-space:nowrap; text-align:right; font-variant-numeric:tabular-nums}
+.screen-table tr > :first-child {text-align:left}

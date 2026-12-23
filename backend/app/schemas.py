@@ -100,7 +100,14 @@ class ExecutionConfig(BaseModel):
     slippage_bps: int = Field(default=5, ge=0, le=100)
 
 
+class ScreeningConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    min_abs_rank_ic: float = Field(default=.01, ge=0, le=1)
+    max_correlation: float = Field(default=.8, gt=0, le=1)
+
+
 class HistoricalResearchRequest(BaseModel):
+    screening: ScreeningConfig | None = None
     factors: list[str] | None = Field(default=None, min_length=1, max_length=8)
     inverted_factors: list[str] | None = Field(default=None, max_length=8)
     factor_set: Literal["price", "custom", "fundamental", "pe", "pb", "roe", "netprofit_yoy"] = "price"

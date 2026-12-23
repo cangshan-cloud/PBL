@@ -54,6 +54,7 @@ export type ResearchConfigurationInput = {
   historicalInverted?: string[];
   historicalYears?: { start: number; end: number; validation: number };
   historicalSplitEnabled?: boolean;
+  screening?: {min_abs_rank_ic:number; max_correlation:number};
   historicalNeutralization?: Neutralization;
   hasHistoricalExposures?: boolean;
   sampleSymbols: string;
@@ -67,6 +68,12 @@ export function validateResearchConfiguration(
   if (!Number.isInteger(input.groups) || input.groups < 2 || input.groups > 10) return "分组数量须为 2～10 的整数";
   const custom = input.mode === "historical" && input.historicalFactorSet === "custom";
   const chosen = input.historicalFactors ?? [];
+  if (input.screening) {
+    if (!custom || !input.historicalYears || !input.historicalSplitEnabled || chosen.length < 2)
+      return "筛选需要跨年验证和至少两个自选因子";
+    const {min_abs_rank_ic: min, max_correlation: max} = input.screening;
+    if (!(min >= 0 && min <= 1 && max > 0 && max <= 1)) return "强度下限须在 0～1，相关上限须大于 0 且不超过 1";
+  }
   if (custom) {
     if (!chosen.length || chosen.some(k => !mixedKeys.includes(k)) || new Set(chosen).size !== chosen.length)
       return "请至少选择一个因子，且不能重复";
@@ -200,6 +207,7 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
           ? { neutralization: input.historicalNeutralization } : {}),
         ...(input.historicalFactorSet && input.historicalFactorSet !== "price" ? {factor_set: input.historicalFactorSet} : {}),
         ...(input.historicalFactorSet === "custom" ? {
+          ...(input.screening ? {screening:input.screening} : {}),
           factors: mixedKeys.filter(k => input.historicalFactors?.includes(k)),
           ...(input.historicalInverted ? {inverted_factors: mixedKeys.filter(k => input.historicalInverted?.includes(k))} : {})
         } : {}),

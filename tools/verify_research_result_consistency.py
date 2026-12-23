@@ -502,6 +502,36 @@ def verify_annual(result):
     return {"annual_periods": len(rows)}
 
 
+def verify_screening(result, params):
+    data = (result.get("composite") or {}).get("screening")
+    config = params.get("screening")
+    if data is None and config is None:
+        return {}
+    if not config or not data or any(data.get(k) != v for k, v in config.items()):
+        raise ValueError("screening: missing or inconsistent thresholds")
+    cutoff = params["validation_start_date"]
+    if not data["train_start"] <= data["train_end"] < data["embargo"] < cutoff <= data["test_start"] <= data["test_end"]:
+        raise ValueError("screening: invalid embargo")
+    items = data["factors"]
+    picks = [item["key"] for item in items if item["reason"] == "入选"]
+    inverted = [item["key"] for item in items if item["reason"] == "入选" and
+                ((item["key"] in params["inverted_factors"]) != (item["rank_ic"] < 0))]
+    if (sorted(x["key"] for x in items) != sorted(params["factors"]) or picks != data["selected"]
+            or inverted != data["inverted"] or (not picks and data["shortlist"]["days"])):
+        raise ValueError("screening: inconsistent factors")
+    for pair in [data["shortlist"], *(x["omission"] for x in items)]:
+        days = _integer(pair["days"], "screening.days")
+        if not 0 <= days <= data["test_days"]:
+            raise ValueError("screening: invalid paired days")
+        for unit in ("ic", "bp"):
+            full, variant, delta = (pair[name+"_"+unit] for name in ("full", "variant", "delta"))
+            if days:
+                _close(delta, _number(full, unit)-_number(variant, unit), "screening.delta_"+unit)
+            elif any(v is not None for v in (full, variant, delta)):
+                raise ValueError("screening: metrics without pairs")
+    return {"screened_factors": len(items), "selected_factors": len(picks)}
+
+
 def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) -> dict[str, int]:
     bundle = load_verified_export(bundle_path, require_v2=require_v2)
     result = bundle["result"]
@@ -666,6 +696,7 @@ def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) ->
     summary.update(_verify_component_ic_daily(result, daily))
     task = bundle.get("task")
     parameters = task.get("parameters") if isinstance(task, dict) else None
+    summary.update(verify_screening(result, parameters or {}))
     if "execution" in result or (parameters or {}).get("execution") is not None:
         summary.update(verify_execution(result["execution"], parameters["execution"], [x["date"] for x in daily]))
     if (parameters or {}).get("mode") == "historical_hs300":
