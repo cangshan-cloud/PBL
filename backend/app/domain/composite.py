@@ -49,7 +49,10 @@ def combine_factor_observations(
                 raise ValueError(f"duplicate factor observation: {factor_key} {item.trade_date} {item.symbol}")
             by_key[item_key] = item
         indexed[factor_key] = by_key
-    common_keys = set.intersection(*(set(values) for values in indexed.values()))
+    maps = iter(indexed.values())
+    common_keys = set(next(maps))
+    for mapping in maps:
+        common_keys.intersection_update(mapping)
     if not common_keys:
         raise ValueError("selected factors have no common observations")
     ordered_keys = sorted(common_keys)
@@ -96,17 +99,18 @@ def combine_factor_observations(
             "signal_date_count": len(aligned_by_date),
             "daily": daily,
         })
+    # Build one cross-section at a time, reusing the symmetric half of the matrix.
+    pairs = {(left, right): [] for i, left in enumerate(factor_keys) for right in factor_keys[i:]}
+    for keys in aligned_by_date.values():
+        cross = {k: [indexed[k][key].factor for key in keys] for k in factor_keys}
+        for (left, right), values in pairs.items():
+            value = pearson(cross[left], cross[right])
+            if value is not None:
+                values.append(value)
     for left in factor_keys:
         for right in factor_keys:
-            daily_pairs: dict[object, list[tuple[float, float]]] = defaultdict(list)
-            for trade_date, symbol in ordered_keys:
-                daily_pairs[trade_date].append((indexed[left][(trade_date, symbol)].factor, indexed[right][(trade_date, symbol)].factor))
-            correlations = []
-            for pairs in daily_pairs.values():
-                value = pearson([pair[0] for pair in pairs], [pair[1] for pair in pairs])
-                if value is not None:
-                    correlations.append(value)
-            matrix.append({"left": left, "right": right, "correlation": fmean(correlations) if correlations else None})
+            values = pairs[left, right] if (left, right) in pairs else pairs[right, left]
+            matrix.append({"left": left, "right": right, "correlation": fmean(values) if values else None})
 
     return combined, {
         "method": "weighted_sum",

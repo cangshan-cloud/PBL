@@ -3,7 +3,7 @@ import { csvQualityIssues, prepareAdapterImportBody } from "./adapter-upload";
 import { type MarketExposures, adapterCalendarDetails, calendarDatasetAlerts, importedCsvProvenanceNotice, isKnownSyntheticDemo, reportCalendarRiskNotice, reportDatasetByIdentity, selectedWeekendDatasetAlert, weekendDatasetAlerts } from "./dataset-alerts";
 import { downloadDisclosedReport } from "./report-download";
 import { createRoot } from "react-dom/client";
-import { weightingNames, type Weighting, controlNames, type Neutralization, buildResearchConfiguration, longShortGroupLabel, resultForConfiguration, validateResearchConfiguration } from "./research-config";
+import { mixedNames, mixedKeys, weightingNames, type Weighting, controlNames, type Neutralization, buildResearchConfiguration, longShortGroupLabel, resultForConfiguration, validateResearchConfiguration } from "./research-config";
 import { latestResearchTask, pollResearchTask } from "./research-task";
 import { resolveCurrentComparison } from "./comparison-request";
 import { loadForCurrentSession, loadForLatestRequest } from "./auth-resource";
@@ -40,7 +40,7 @@ type ExposureSummary = {
 };
 type HistoricalExposures = { schema?: string; matched_rows: number; member_rows: number; industry_count: number; excluded_by_symbol: Record<string, number>; notice: string };
 type AnnualRow = { year: string; days: number; ic: number | null; rank_ic: number | null; account_return?: number; index_return?: number; excess?: number };
-type Result = { financial_notice?:string; annual_breakdown?: AnnualRow[]; historical_notice?: string; execution?: ExecutionResult; historical_exposures?: HistoricalExposures; portfolio_risk?: PortfolioRisk; walk_forward?: RollingPlan; neutralization?: ExposureSummary; coverage: number; candidate_coverage?: number; coverage_ratio?: number | null; zero_observation_days?: number; daily_coverage?: { date: string; candidate_symbols?: number; eligible_symbols: number; excluded_symbols?: number; coverage_ratio?: number | null; ic_status: string; group_status: string }[]; time_split?: { validation_start_date: string; embargo_signal_date: string; research: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null }; validation: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null } }; ic_mean: number | null; ic_std: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null; long_short_mean: number | null; long_short_total_return: number | null; long_short_net_total_return: number | null; long_short_turnover: number | null; transaction_cost_bps: number; top_group_turnover: number | null; group_skipped_constant_factor_days?: number; group_skipped_insufficient_sample_days?: number; ic_series: { date: string; ic: number | null; rank_ic: number | null }[]; ic_histogram?: { lower: number; upper: number; count: number }[]; group_nav: { group: number; points: { date: string; nav: number }[] }[]; long_short_series: { date: string; return: number; nav: number; turnover: number; cost: number; net_return: number; net_nav: number }[]; group_returns: { group: number; mean_return: number }[]; composite?: CompositeResult; historical_audit?: HistoricalAudit };
+type Result = { selection_notice?:string; financial_notice?:string; annual_breakdown?: AnnualRow[]; historical_notice?: string; execution?: ExecutionResult; historical_exposures?: HistoricalExposures; portfolio_risk?: PortfolioRisk; walk_forward?: RollingPlan; neutralization?: ExposureSummary; coverage: number; candidate_coverage?: number; coverage_ratio?: number | null; zero_observation_days?: number; daily_coverage?: { date: string; candidate_symbols?: number; eligible_symbols: number; excluded_symbols?: number; coverage_ratio?: number | null; ic_status: string; group_status: string }[]; time_split?: { validation_start_date: string; embargo_signal_date: string; research: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null }; validation: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null } }; ic_mean: number | null; ic_std: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null; long_short_mean: number | null; long_short_total_return: number | null; long_short_net_total_return: number | null; long_short_turnover: number | null; transaction_cost_bps: number; top_group_turnover: number | null; group_skipped_constant_factor_days?: number; group_skipped_insufficient_sample_days?: number; ic_series: { date: string; ic: number | null; rank_ic: number | null }[]; ic_histogram?: { lower: number; upper: number; count: number }[]; group_nav: { group: number; points: { date: string; nav: number }[] }[]; long_short_series: { date: string; return: number; nav: number; turnover: number; cost: number; net_return: number; net_nav: number }[]; group_returns: { group: number; mean_return: number }[]; composite?: CompositeResult; historical_audit?: HistoricalAudit };
 type Task = { id: string; experiment_id?: string; experiment_name?: string; status: string; progress?: number; result?: Result; error_summary?: string; queued_at?: string; started_at?: string | null; finished_at?: string | null; cancellation_requested_at?: string | null; parameters?: Record<string, unknown>; dataset_version_id?: string; dataset_version?: string; factor_version_id?: string; factor_version?: string; code_version?: string };
 type RunLog = { id: string; level: string; event: string; message: string; created_at: string };
 type QualityReport = { financial?: {symbols:number;reports:number;notice:string}; benchmark?: {industry_basis: string}; historical_exposures?: HistoricalExposures; market_exposures?: MarketExposures; valid?: boolean; dataset_kind?: string; bundle_id?: string; verified_files?: number; member_trading_days?: number; columns?: string[]; missing_counts?: Record<string, number>; missing_adj_factor_by_symbol?: Record<string, number>; completeness?: Record<string, number>; numeric_summary?: Record<string, { count: number; min: number; max: number; mean: number }>; inferred_market_date_count?: number; weekend_date_count?: number; weekend_row_count?: number; announced_closure_calendar_version?: string; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[]; internal_calendar_gap_count?: number; symbols_with_internal_calendar_gaps?: number; adapter_report?: { source_adjustment_flags?: unknown; source_sha256?: string } };
@@ -270,6 +270,7 @@ function AnnualPanel({result}: {result: Result}) {
       <tbody>{rows.map(r => <tr key={r.year}><td>{r.year}</td><td>{r.days}</td><td>{r.ic?.toFixed(4) ?? "—"}</td>
         <td>{r.rank_ic?.toFixed(4) ?? "—"}</td>{result.execution && <td>{rate(r.account_return)}</td>}
         {index && <><td>{rate(r.index_return)}</td><td>{rate(r.excess)}</td></>}</tr>)}</tbody></table></div>
+    {result.selection_notice && <p>{result.selection_notice}</p>}
     {result.financial_notice && <p>{result.financial_notice}</p>}
     <small>{result.historical_notice}</small></section>;
 }
@@ -332,6 +333,8 @@ function App() {
   const [turnoverPenalty, setTurnoverPenalty] = React.useState(.5);
   const [trainingWindow, setTrainingWindow] = React.useState(60);
   const [rebalanceInterval, setRebalanceInterval] = React.useState(20);
+  const [chosen, setChosen] = React.useState<string[]>(mixedKeys);
+  const [reversed, setReversed] = React.useState<string[]>(["pe","pb"]);
   const [financialChoice, setFinancialChoice] = React.useState("price");
   const [compositeFactors, setCompositeFactors] = React.useState(["momentum_20d", "reversal_5d"]);
   const [lookback, setLookback] = React.useState(20);
@@ -375,7 +378,8 @@ function App() {
   const multiYear = selected?.dataset_key === "hs300_2020_2025" && researchMode === "historical";
   const financial = multiYear ? selected?.quality_report.financial : undefined;
   const historicalFactorSet = financial ? financialChoice : "price";
-  const financialSingle = !["price", "fundamental"].includes(historicalFactorSet);
+  const custom = historicalFactorSet === "custom";
+  const financialSingle = custom ? chosen.length === 1 : !["price", "fundamental"].includes(historicalFactorSet);
   const weighting = financialSingle ? "equal" : researchMode === "historical" ? historicalMethod : researchMode === "composite" ? compositeMethod : "equal";
   const rolling = weighting !== "equal";
   const [firstYear, setFirstYear] = React.useState(2020);
@@ -450,6 +454,8 @@ function App() {
     validationStart,
     historicalSplitEnabled: canSplit && historicalSplitEnabled,
     historicalFactorSet,
+    historicalFactors: custom ? chosen : undefined,
+    historicalInverted: custom ? reversed.filter(k => chosen.includes(k)) : undefined,
     historicalYears: multiYear ? {start:firstYear, end:lastYear, validation:splitYear} : undefined,
     hasBenchmark: Boolean(selected?.quality_report.benchmark),
     execution: simulateTrades && selected?.quality_report.historical_exposures ? {
@@ -918,7 +924,7 @@ function App() {
     ["net_sharpe", "多空夏普比率", false], ["top_excess_return", "最高组超额（样本等权）", true],
     ["top_tracking_error", "最高组跟踪误差", true], ["top_information_ratio", "最高组信息比率", false]] as const;
   function toggleCompositeFactor(key: string) {
-    setCompositeFactors(current => current.includes(key) ? current.filter(item => item !== key) : current.length < 6 ? [...current, key] : current);
+    setCompositeFactors(current => current.includes(key) ? current.filter(item => item !== key) : current.length < 8 ? [...current, key] : current);
   }
   return <div className="shell"><aside><div className="brand"><span>FL</span><strong>FactorLab</strong></div><nav><button className={view === "dashboard" ? "active" : ""} onClick={() => { setView("dashboard"); loadDashboard().catch(() => undefined); }}>项目总览</button><button className={view === "research" ? "active" : ""} onClick={() => setView("research")}>研究工作台</button><button className={view === "datasets" ? "active" : ""} onClick={() => setView("datasets")}>数据集</button><button className={view === "factors" ? "active" : ""} onClick={() => setView("factors")}>因子库</button><button className={view === "tasks" ? "active" : ""} onClick={() => setView("tasks")}>任务中心</button><button className={view === "comparisons" ? "active" : ""} onClick={() => { setComparisonCandidatesLoading(true); setView("comparisons"); }}>实验对比</button><button className={view === "reports" ? "active" : ""} onClick={() => { setReportListLoading(true); setView("reports"); }}>报告中心</button>{isAdmin && <button className={view === "users" ? "active" : ""} onClick={() => setView("users")}>用户管理</button>}</nav><div className="account"><strong>{user.display_name}</strong><span>{user.role}</span><button onClick={logout}>退出登录</button></div><p className="scope">课程验收版 · 沪深 A 股日频</p></aside>
     <main>{notice && <div className="notice">{notice}</div>}{view === "dashboard" ? <>
@@ -955,6 +961,7 @@ function App() {
           {!selected?.quality_report.historical_exposures && <small>请选择含行业市值的历史包。</small>}
         </div>{financial ? <div><label htmlFor="historical-factors">历史因子方案</label>
           <select id="historical-factors" value={historicalFactorSet} onChange={e=>setFinancialChoice(e.target.value)}>
+            <option value="custom">八因子自由组合</option>
             <option value="price">量价四因子</option><option value="fundamental">基本面四因子</option>
             <option value="pe">静态市盈率 PE</option><option value="pb">市净率 PB</option>
             <option value="roe">净资产收益率 ROE</option><option value="netprofit_yoy">归母净利润同比增长率</option>
@@ -963,9 +970,28 @@ function App() {
           <div><label htmlFor="last-year">结束年</label><select id="last-year" value={lastYear} onChange={e => setLastYear(Number(e.target.value))}>{years.map(y => <option disabled={y < firstYear} key={y}>{y}</option>)}</select></div>
           {canSplit && historicalSplitEnabled && <div><label htmlFor="split-year">验证起始年</label><select id="split-year" value={splitYear} onChange={e => setValidationYear(Number(e.target.value))}>{years.filter(y => y > firstYear && y <= lastYear).map(y => <option key={y}>{y}</option>)}</select></div>}
         </> : <div><label>研究期间</label><strong>2024 年按日历史成分</strong></div>}<div><label htmlFor="groups">分组数量</label><input id="groups" type="number" min="2" max="10" value={groups} onChange={event => setGroups(Number(event.target.value))} /></div><div><label htmlFor="historical-split">{rolling ? "固定样本外起点" : "研究期／验证期 IC"}</label><input id="historical-split" type="checkbox" disabled={!canSplit} checked={canSplit && historicalSplitEnabled} onChange={event => setHistoricalSplitEnabled(event.target.checked)} /><small>{multiYear ? (!canSplit ? "跨年研究可设置验证起点。" : rolling ? "勾选后从验证年首个交易日开始样本外评估，否则训练并隔离 1 日后开始。" : "按验证年切分 IC，隔离前一信号日，账户仍覆盖整个研究期。") : rolling ? "勾选后从 2024-07-01 开始，否则满训练窗并隔离 1 日后开始。仅汇总样本外表现。" : "可选：固定从 2024-07-01 开始验证，隔离此前最近一个信号日；不改变全年分组和多空结果。"}</small></div></section>
-      {financial && historicalFactorSet !== "price" && <div className="notice">
+      {custom && <section className="card mix-panel">
+        <div className="section-title"><div><p className="eyebrow">FACTOR SELECTION</p>
+          <h2>自选因子 · {chosen.length} / 8</h2></div>
+          <div className="mix-actions">{Object.entries({"全选":mixedKeys,"仅量价":mixedKeys.slice(0,4),"仅基本面":mixedKeys.slice(4),"清空":[]}).map(([label, keys]) =>
+            <button key={label} type="button" className="secondary" onClick={()=>setChosen(keys)}>{label}</button>)}</div>
+        </div>
+        <div className="mix-grid">{["量价","基本面"].map((name, i)=><fieldset key={name}><legend>{name}</legend>
+          {mixedKeys.slice(i*4,i*4+4).map(k=>{
+            const active=chosen.includes(k), inverse=reversed.includes(k);
+            return <div className={active ? "mix-item selected" : "mix-item"} key={k}>
+              <label><input type="checkbox" checked={active} onChange={()=>setChosen(active ? chosen.filter(id=>id!==k) : [...chosen,k])}/>{mixedNames[k]}</label>
+              <button type="button" aria-label={mixedNames[k]+"反向"} aria-pressed={inverse} disabled={!active}
+                onClick={()=>setReversed(inverse ? reversed.filter(id=>id!==k) : [...reversed,k])}>{inverse ? "− 反向" : "+ 正向"}</button>
+            </div>;
+          })}</fieldset>)}</div>
+        <p>{!chosen.length ? "请至少选择一个因子。" : financialSingle ? "单项检验，保留上方选定的方向。" :
+          rolling ? "滚动权重基于选定方向训练，负权重会再次反转信号。" : "等权组合，每项权重 " + (100/chosen.length).toFixed(2) + "%。"}
+          正向沿用因子定义，反向取相反数。仅使用所选因子均有效的样本。</p>
+      </section>}
+      {financial && historicalFactorSet !== "price" && (!custom || mixedKeys.slice(4).some(k=>chosen.includes(k))) && <div className="notice">
         <strong>{financial.symbols} 只股票 · {financial.reports.toLocaleString()} 条公告记录</strong>
-        <p>{financial.notice}</p>{financialSingle ? "单因子保留原方向，做多高分组时 PE、PB 选取高估值。"
+        <p>{financial.notice}</p>{custom ? null : financialSingle ? "单因子保留原方向，做多高分组时 PE、PB 选取高估值。"
           : "组合采用低 PE、低 PB、高 ROE、高盈利增长四个方向，滚动训练可改变权重符号。"}</div>}
       <section className="card portfolio-risk">
         <div className="section-title"><h2>次日开盘交易回测</h2>
@@ -1013,7 +1039,7 @@ function App() {
       {selected && calendarDatasetAlerts([selected]).length > 0 && <div className="notice" role="alert">当前数据版本的公告休市核对：{(selected.quality_report.announced_weekday_closure_row_count ?? 0) > 0 ? `${selected.quality_report.announced_weekday_closure_date_count} 个公告休市工作日、${selected.quality_report.announced_weekday_closure_row_count} 行行情（${selected.quality_report.announced_weekday_closure_dates?.join("、") || "日期见质量报告"}）` : "未发现已覆盖年份内的公告休市工作日行情"}。{(selected.quality_report.calendar_uncovered_years?.length ?? 0) > 0 && `${selected.quality_report.calendar_uncovered_years?.join("、")} 年未覆盖。`}仅作人工复核，不自动删行或证明其他日期均为交易日。</div>}
       <section className="sample-config card"><div><label htmlFor="sample-start">因子起始日</label><input id="sample-start" type="date" min={selected?.start_date ?? undefined} max={sampleEnd || selected?.end_date || undefined} value={sampleStart} onChange={event => setSampleStart(event.target.value)} /></div><div><label htmlFor="sample-end">因子结束日</label><input id="sample-end" type="date" min={sampleStart || selected?.start_date || undefined} max={selected?.end_date ?? undefined} value={sampleEnd} onChange={event => setSampleEnd(event.target.value)} /></div><div><label htmlFor="sample-symbols">证券样本（可选）</label><input id="sample-symbols" value={sampleSymbols} onChange={event => setSampleSymbols(event.target.value)} placeholder="留空表示全部；多个代码用逗号分隔" /></div><small>因子计算会读取起始日前所需历史，但结果只保留所选日期。</small></section>
       <section className="sample-config card rolling-date"><div><label htmlFor="validation-start">{rolling ? "首个样本外信号日（可选）" : "验证期起始日（可选）"}</label><input id="validation-start" type="date" min={sampleStart || selected?.start_date || undefined} max={sampleEnd || selected?.end_date || undefined} value={validationStart} onChange={event => setValidationStart(event.target.value)} /></div><small>{rolling ? "留空时，首个共同信号起满训练窗口并隔离 1 日后开始。填写后从指定日期或下一市场日开始，历史不足时停止。仅汇总样本外结果。" : "填写后按信号日期切分研究期与验证期，并隔离边界前最后一个信号日，防止其下一日收益跨入验证期。请在运行前确定日期；事后调整不构成真正的前瞻样本外验证。"}</small></section>
-      {researchMode === "composite" && <section className="factor-picker card"><div><strong>选择成分因子</strong><small>至少2个；先分别进行截面预处理，再取共同样本合成。</small></div>{factors.map(item => <label key={item.id}><input type="checkbox" checked={compositeFactors.includes(item.id)} onChange={() => toggleCompositeFactor(item.id)} /><span>{item.name}</span><small>{item.default_lookback ? `${item.default_lookback}日` : "当日"}</small></label>)}</section>}
+      {researchMode === "composite" && <section className="factor-picker card"><div><strong>选择成分因子</strong><small>选择 2～8 个，分别进行截面预处理后取共同样本。</small></div>{factors.map(item => <label key={item.id}><input type="checkbox" checked={compositeFactors.includes(item.id)} onChange={() => toggleCompositeFactor(item.id)} /><span>{item.name}</span><small>{item.default_lookback ? `${item.default_lookback}日` : "当日"}</small></label>)}</section>}
       <section className="price-basis card">
         <label htmlFor="neutralization">风险暴露控制</label>
         <select id="neutralization" value={neutralization} onChange={event => setNeutralization(event.target.value as Neutralization)}>

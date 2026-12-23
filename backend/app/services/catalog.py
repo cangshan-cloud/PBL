@@ -66,9 +66,14 @@ def ensure_composite_factor(session: Session, weighting: str = "equal") -> Facto
             version="1.0.0",
             formula=formula,
             description="各成分因子按日预处理后，在共同样本上使用归一化权重合成。",
-            parameter_schema={"factors": {"type": "array", "minItems": 2, "maxItems": 6}},
+            parameter_schema={"factors": {"type": "array", "minItems": 2, "maxItems": 8}},
         )
         session.add(factor)
+        session.commit()
+        session.refresh(factor)
+    elif factor.parameter_schema.get("factors", {}).get("maxItems") == 6:
+        schema = factor.parameter_schema
+        factor.parameter_schema = {**schema, "factors": {**schema["factors"], "maxItems": 8}}
         session.commit()
         session.refresh(factor)
     return factor

@@ -21,20 +21,24 @@ def traded(row):
                 and float(row["close"] or 0) > 0)
 
 
-def check_day(calendar, index, roster, prices, saved, eligible=None):
-    """Intersect 21 closing prices, 20 turnover values and a strictly t+1 label."""
+def check_day(calendar, index, roster, prices, saved, eligible=None, factors=None):
+    """Apply only the selected windows, then check a strictly t+1 label."""
+    if factors is None:
+        factors = set() if eligible is not None else {"momentum_20d", "turnover_20d"}
+    history = max([0] + [n for k, n in (("momentum_20d", 20), ("volatility_20d", 20),
+                                        ("reversal_5d", 5), ("turnover_20d", 19)) if k in factors])
     day = calendar[index]
-    if (eligible is None and index < 20) or index + 1 >= len(calendar):
+    if index < history or index + 1 >= len(calendar):
         raise ValueError(f"missing warmup or next market day: {day}")
     expected = {}
     for symbol in roster:
         series = prices[symbol]
         if eligible is not None and symbol not in eligible:
             continue
-        window = [series.get(d) for d in calendar[index-20:index+1]] if eligible is None else [series.get(day)]
+        window = [series.get(d) for d in calendar[index-history:index+1]]
         if not all(map(traded, window)) or window[-1]["isST"] != "0":
             continue
-        if any(not row["turn"] or float(row["turn"]) < 0 for row in window[1:]):
+        if "turnover_20d" in factors and any(not row["turn"] or float(row["turn"]) < 0 for row in window[-20:]):
             continue
         label = series.get(calendar[index+1])
         if traded(label) and label["isST"] == "0":
@@ -124,9 +128,10 @@ def verify(root: Path, artifact: Path, snapshot: Path):
     if not target or set(actual) - set(target) or target != [r["date"] for r in result["daily_coverage"]]:
         raise ValueError("incorrect out-of-sample dates")
     factors = set(result.get("historical_audit", {}))
-    eligible = financial_eligibility(root, rosters, factors) if factors and factors <= {"pe", "pb", "roe", "netprofit_yoy"} else {}
+    financial = factors & {"pe", "pb", "roe", "netprofit_yoy"}
+    eligible = financial_eligibility(root, rosters, financial) if financial else {}
     for d in target:
-        check_day(days, days.index(d), rosters[d] - excluded, prices, actual.get(d, {}), eligible.get(d))
+        check_day(days, days.index(d), rosters[d] - excluded, prices, actual.get(d, {}), eligible.get(d), factors or None)
     changes = []
     for previous, today in zip(rosters, list(rosters)[1:]):
         if rosters[today] != rosters[previous]:

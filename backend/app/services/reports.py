@@ -639,6 +639,8 @@ def build_report_html(run: Run, result: dict) -> str:
     universe_risk = ("本研究按历史时点查询成分，但成分生效、停牌状态与来源数据仍需独立核验，不能宣称完全消除偏差。"
                      if historical else "若使用当前成分股回溯历史，可能存在幸存者偏差。")
     if historical:
+        if result.get("selection_notice"):
+            component_rows += "<h2>自选因子与方向</h2><p>" + html.escape(result["selection_notice"]) + "</p>"
         if result.get("financial_notice"):
             component_rows += "<h2>财务数据时点与方向</h2><p>" + html.escape(result["financial_notice"]) + "</p>"
         audit_rows = "".join(

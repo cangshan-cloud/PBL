@@ -15,6 +15,11 @@ export const executionFields: [keyof typeof executionDefaults, string, number, n
   ["stamp_bps", "卖出印花税（bps）", 0, 100], ["slippage_bps", "单边滑点（bps）", 0, 100],
 ];
 
+export const mixedNames: Record<string,string> = {
+  momentum_20d:"20日动量", reversal_5d:"5日反转", volatility_20d:"20日波动率", turnover_20d:"20日平均换手率",
+  pe:"静态 PE", pb:"市净率 PB", roe:"净资产收益率 ROE", netprofit_yoy:"归母净利润同比"
+};
+export const mixedKeys = Object.keys(mixedNames);
 export type ResearchConfigurationInput = {
   execution?: ExecutionConfig;
   hasBenchmark?: boolean;
@@ -45,6 +50,8 @@ export type ResearchConfigurationInput = {
   sampleEnd: string;
   validationStart: string;
   historicalFactorSet?: string;
+  historicalFactors?: string[];
+  historicalInverted?: string[];
   historicalYears?: { start: number; end: number; validation: number };
   historicalSplitEnabled?: boolean;
   historicalNeutralization?: Neutralization;
@@ -58,9 +65,18 @@ export function validateResearchConfiguration(
   datasetEnd: string | null = null,
 ): string | null {
   if (!Number.isInteger(input.groups) || input.groups < 2 || input.groups > 10) return "分组数量须为 2～10 的整数";
+  const custom = input.mode === "historical" && input.historicalFactorSet === "custom";
+  const chosen = input.historicalFactors ?? [];
+  if (custom) {
+    if (!chosen.length || chosen.some(k => !mixedKeys.includes(k)) || new Set(chosen).size !== chosen.length)
+      return "请至少选择一个因子，且不能重复";
+    const reversed = input.historicalInverted ?? [];
+    if (reversed.some(k => !chosen.includes(k)) || new Set(reversed).size !== reversed.length)
+      return "反向因子应为已选因子的子集";
+  }
   if (input.mode !== "single" && input.weighting && input.weighting !== "equal") {
     if (input.weighting === "optimized") {
-      const count = input.mode === "historical" ? 4 : input.compositeFactors.length;
+      const count = input.mode === "historical" ? (custom ? chosen.length : 4) : input.compositeFactors.length;
       const cap = input.maxWeight ?? .5;
       if (!Number.isFinite(cap) || cap > 1 || cap * count < 1) return "单因子绝对权重上限不能超过 100%，上限乘以因子数须至少为 100%";
       if ([input.correlationPenalty ?? 1, input.turnoverPenalty ?? .5, input.holdingPenalty ?? 0].some(v => !Number.isFinite(v) || v < 0 || v > 10)) return "各惩罚系数须为 0～10";
@@ -74,7 +90,7 @@ export function validateResearchConfiguration(
   if (input.mode === "historical") {
     if (input.historicalFactorSet && input.historicalFactorSet !== "price") {
       if (!input.historicalYears) return "请选择含公告日财报的跨年数据包";
-      if (input.historicalFactorSet !== "fundamental" && input.weighting && input.weighting !== "equal")
+      if ((custom ? chosen.length === 1 : input.historicalFactorSet !== "fundamental") && input.weighting && input.weighting !== "equal")
         return "单因子不支持滚动组合权重";
     }
     const years = input.historicalYears;
@@ -134,7 +150,7 @@ export function validateResearchConfiguration(
   }
   if (input.mode === "single" && input.factorDefaultLookback !== null &&
       (!Number.isInteger(input.lookback) || input.lookback < 2 || input.lookback > 120)) return "回看窗口须为 2～120 的整数";
-  if (input.mode === "composite" && (input.compositeFactors.length < 2 || input.compositeFactors.length > 6)) return "多因子组合须选择 2～6 个因子";
+  if (input.mode === "composite" && (input.compositeFactors.length < 2 || input.compositeFactors.length > 8)) return "多因子组合须选择 2～8 个因子";
   if (!Number.isFinite(input.transactionCostBps) || input.transactionCostBps < 0 || input.transactionCostBps > 100) return "单边成本须在 0～100 bps 之间";
   if (input.sampleStart && input.sampleEnd && input.sampleStart > input.sampleEnd) return "因子起始日不能晚于结束日";
   if (input.validationStart && input.sampleStart && input.validationStart <= input.sampleStart) return "验证起始日必须晚于因子起始日";
@@ -183,6 +199,10 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
         ...(input.hasHistoricalExposures && input.historicalNeutralization && input.historicalNeutralization !== "none"
           ? { neutralization: input.historicalNeutralization } : {}),
         ...(input.historicalFactorSet && input.historicalFactorSet !== "price" ? {factor_set: input.historicalFactorSet} : {}),
+        ...(input.historicalFactorSet === "custom" ? {
+          factors: mixedKeys.filter(k => input.historicalFactors?.includes(k)),
+          ...(input.historicalInverted ? {inverted_factors: mixedKeys.filter(k => input.historicalInverted?.includes(k))} : {})
+        } : {}),
         ...(input.historicalYears ? {start_year: input.historicalYears.start, end_year: input.historicalYears.end} : {}),
         ...(input.historicalSplitEnabled ? { validation_start_date: input.historicalYears ? input.historicalYears.validation + "-01-01" : "2024-07-01" } : {}) }
     : mode === "composite"

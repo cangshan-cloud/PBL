@@ -8,6 +8,7 @@
 
 | ID | 日期 | 类型／状态 | 内容 | 记录 | 对应位置 |
 | --- | --- | --- | --- | --- | --- |
+| CHG-20261223-008 | 2026-12-23 | feature / verified on Mac | 量价与基本面八因子自由组合、方向控制与跨环境复算 | [记录](changes/2026-12-23-008-mixed.md) | backend/app/domain/historical_research.py、frontend/src/main.tsx、四模块验收 |
 | CHG-20261223-007 | 2026-12-23 | feature / verified on Mac | 公告日财报、PE、PB、ROE 与归母净利润同比单项及组合研究 | [记录](changes/2026-12-23-007-financial.md) | backend/app/domain/financial.py、tools/build_hs300_financial.py、工作台与四模块验收 |
 | CHG-20261223-006 | 2026-12-23 | feature / verified on Mac | 沪深300历史研究扩至 2020—2025 年，支持跨年验证与年度表现核对 | [记录](changes/2026-12-23-006-multiyear.md) | tools/build_hs300_multiyear.py、backend/app/services/multiyear.py、研究工作台及四模块验收 |
 | CHG-20261223-005 | 2026-12-23 | feature / verified on Mac | 持仓风险约束与沪深300指数增强回测 | [记录](changes/2026-12-23-005-index-enhancement.md) | backend/app/domain/enhancement.py、ExecutionPanel.tsx、指数包与四模块验收记录 |

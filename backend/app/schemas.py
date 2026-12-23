@@ -74,7 +74,7 @@ class CompositeResearchRequest(BaseModel):
     end_date: date | None = None
     validation_start_date: date | None = None
     symbols: list[str] | None = Field(default=None, max_length=1000)
-    factors: list[str] = Field(min_length=2, max_length=6)
+    factors: list[str] = Field(min_length=2, max_length=8)
     lookbacks: dict[str, int] = Field(default_factory=dict)
     groups: int = Field(default=5, ge=2, le=10)
     winsorize: bool = True
@@ -101,7 +101,9 @@ class ExecutionConfig(BaseModel):
 
 
 class HistoricalResearchRequest(BaseModel):
-    factor_set: Literal["price", "fundamental", "pe", "pb", "roe", "netprofit_yoy"] = "price"
+    factors: list[str] | None = Field(default=None, min_length=1, max_length=8)
+    inverted_factors: list[str] | None = Field(default=None, max_length=8)
+    factor_set: Literal["price", "custom", "fundamental", "pe", "pb", "roe", "netprofit_yoy"] = "price"
     execution: ExecutionConfig | None = None
     weighting: Literal["equal", "rolling_ic", "rolling_icir", "optimized"] = "equal"
     max_weight: float | None = Field(default=None, gt=0, le=1, strict=True)

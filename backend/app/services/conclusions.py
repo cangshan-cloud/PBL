@@ -77,6 +77,8 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
         plan = result["walk_forward"]
         evidence.insert(0, f"仅统计 {len(plan['folds'])} 段滚动样本外信号，训练窗 {plan['training_window']} 日。")
         limitations.append("已实现的验证收益可进入下一轮训练，事后调参会引入选择偏差。")
+    if result.get("selection_notice"):
+        evidence.append(result["selection_notice"])
     if result.get("financial_notice"):
         limitations.append(result["financial_notice"])
     if result.get("historical_exposures"):

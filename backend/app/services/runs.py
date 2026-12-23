@@ -13,7 +13,8 @@ from app.domain.neutralization import LABELS, check_exposures, paired_summary, p
 from app.domain.prices import apply_price_basis
 from app.domain.composite import combine_factor_observations
 from app.domain import financial
-from app.domain.historical_research import factor_windows, FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
+from app.domain.historical_research import (factor_windows, FACTOR_WINDOWS, CUSTOM_NAMES, custom_selection,
+                                            describe_selection, calculate_historical_observations, load_historical_bundle)
 from app.domain.research import calendar_positions, evaluate
 from app.domain.research import Observation, PriceRow
 from app.domain.weight_optimizer import DEFAULTS, METHODS, options
@@ -210,8 +211,8 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
     parameters["transaction_cost_bps"] = transaction_cost_bps
     demo_dataset, _ = ensure_demo_catalog(session)
     factor_keys = parameters.get("factors", [])
-    if len(factor_keys) < 2 or len(factor_keys) > 6 or len(set(factor_keys)) != len(factor_keys):
-        raise ValueError("select between two and six distinct factors")
+    if len(factor_keys) < 2 or len(factor_keys) > 8 or len(set(factor_keys)) != len(factor_keys):
+        raise ValueError("select between two and eight distinct factors")
     definitions = [get_factor(key) for key in factor_keys]
     factor_versions = {item.factor_key: item for item in ensure_factor_catalog(session)}
     weighting, rolling = _weighting(parameters)
@@ -293,20 +294,32 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
                                             validation_start, bool(parameters.get("execution")))
         years = dict(start_year=start, end_year=end)
         label = str(start) if start == end else f"{start}—{end}"
-    weighting, rolling = _weighting(parameters, limit)
     choice = parameters.get("factor_set", "price")
-    windows = factor_windows(choice)
+    if choice == "custom":
+        if not multi:
+            raise ValueError("自选因子需要跨年历史包")
+        windows, inverted = custom_selection(parameters.get("factors"), parameters.get("inverted_factors"))
+        years["inverted_factors"] = inverted
+    else:
+        windows = factor_windows(choice)
+        if parameters.get("inverted_factors") is not None or (
+                parameters.get("factors") is not None and parameters.get("factors") != list(windows)):
+            raise ValueError("请切换到自选因子方案")
+    parameters["factors"] = list(windows)
+    weighting, rolling = _weighting(parameters, limit)
+    if set(windows).intersection(financial.FACTORS) and (not multi or not dataset.quality_report.get("financial")):
+        raise ValueError("请选择含公告日财报的历史包")
     if choice != "price":
-        if not multi or not dataset.quality_report.get("financial"):
-            raise ValueError("请选择含公告日财报的历史包")
         years["factor_set"] = choice
     if len(windows) == 1:
         if rolling:
             raise ValueError("单因子不支持滚动组合权重")
-        factor = next(item for item in ensure_factor_catalog(session) if item.factor_key == choice)
+        factor = next(item for item in ensure_factor_catalog(session) if item.factor_key == next(iter(windows)))
     else:
         factor = ensure_composite_factor(session, weighting)
     title = f"{label}沪深300" + financial.LABELS.get(choice, "动态池" if rolling else "历史四因子")
+    if choice == "custom":
+        title = f"{label}沪深300自选" + "、".join(("−" if k in inverted else "") + CUSTOM_NAMES[k] for k in windows)
     stored = {
         "mode": multiyear.MODE if multi else "historical_hs300_2024", "dataset_version_id": dataset.id, **years,
         **({"neutralization": control} if control != "none" else {}),
@@ -544,7 +557,8 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             signals = [] if parameters.get("execution") else None
             industry_names = {}
             choice = parameters.get("factor_set", "price")
-            closes = {} if signals is not None or choice != "price" else None
+            uses_financials = bool(set(parameters["factors"]).intersection(financial.FACTORS))
+            closes = {} if signals is not None or uses_financials else None
             if parameters.get("neutralization", "none") != "none" or closes is not None:
                 rows, report = load_exposures(Path(dataset.storage_uri), dataset.checksum, members, closes=closes, industry_names=industry_names, bars=bars)
                 if report != dataset.quality_report.get("historical_exposures"):
@@ -556,14 +570,16 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                                                               parameters["start_year"], parameters["end_year"])
             components = {}
             audit = {}
-            values = financial.signals(Path(dataset.storage_uri), dataset.checksum, full_members, members, closes) if choice != "price" else None
-            for key in factor_windows(choice):
+            values = financial.signals(Path(dataset.storage_uri), dataset.checksum, full_members, members, closes) if uses_financials else None
+            inverted = parameters.get("inverted_factors", ("pe", "pb") if choice == "fundamental" else ())
+            for key in parameters["factors"]:
                 run = _stop_if_cancelled(session, run_id)
                 if run.status == RunStatus.CANCELLED:
                     return run
                 components[key], audit[key] = calculate_historical_observations(
-                    calendar, members, bars, key, include_unlabeled=rolling or bool(report),
-                    financial_values=values, invert=choice == "fundamental" and key in ("pe", "pb"))
+                    calendar, members, bars, key, include_unlabeled=rolling or bool(report) or choice == "custom",
+                    financial_values=values, invert=key in inverted)
+            del values
             observations, controls, diagnostics, plan, base = historical_scores(
                 components, calendar, members, parameters, rows, signals=signals)
             if rolling:
@@ -584,7 +600,7 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 result["preprocessing"] = diagnostics["component_preprocessing"]
             else:
                 result["preprocessing"] = dict(winsorize=True, standardize=True, method="MAD", mad_scale=3.)
-            financial.describe(result, choice)
+            describe_selection(result, parameters)
             result["historical_audit"] = audit
             add_historical_controls(result, controls, report, parameters["groups"])
             if signals is not None:

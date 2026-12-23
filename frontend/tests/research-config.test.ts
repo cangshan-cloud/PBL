@@ -159,7 +159,7 @@ test("invalid samples and component counts are rejected before submission", () =
   assert.match(validateResearchConfiguration({ ...base, sampleStart: "2025-07-01", sampleEnd: "" }, "2025-01-01", "2025-06-30")!, /起始日不能晚于数据终点/);
   assert.match(validateResearchConfiguration({ ...base, sampleStart: "", sampleEnd: "2024-12-31" }, "2025-01-01", "2025-06-30")!, /结束日不能早于数据起点/);
   assert.match(validateResearchConfiguration({ ...base, sampleEnd: "2025-07-01" }, "2025-01-01", "2025-06-30")!, /晚于数据终点/);
-  assert.match(validateResearchConfiguration({ ...base, mode: "composite", compositeFactors: ["momentum_20d"] })!, /2～6 个因子/);
+  assert.match(validateResearchConfiguration({ ...base, mode: "composite", compositeFactors: ["momentum_20d"] })!, /2～8 个因子/);
   assert.match(validateResearchConfiguration({ ...base, validationStart: "2025-01-01" })!, /验证起始日必须晚于/);
   assert.match(validateResearchConfiguration({ ...base, validationStart: "2025-07-01" })!, /验证起始日不能晚于/);
   assert.equal(buildResearchConfiguration({ ...base, validationStart: "2025-04-01" }).parameters?.validation_start_date, "2025-04-01");
@@ -285,4 +285,23 @@ test("financial research preserves the selected direction and separates result k
   assert.equal(validateResearchConfiguration({...hist,historicalFactorSet:"fundamental",weighting:"rolling_ic"}),null);
   assert.equal(buildResearchConfiguration({...hist,historicalFactorSet:"price"}).parameters?.factor_set, undefined);
   assert.match(validateResearchConfiguration({...base,factorId:"roe",datasetColumns:["close"]})!,/roe/);
+});
+
+test("custom history normalizes selection order, preserves signs and checks the real cap", () => {
+  const custom = {...base, mode:"historical" as const,historicalFactorSet:"custom",
+    historicalYears:{start:2020,end:2025,validation:2025}, historicalFactors:["roe","momentum_20d","pe"],
+    historicalInverted:["pe"], weighting:"optimized" as const, maxWeight:.33};
+  assert.ok(validateResearchConfiguration(custom));
+  assert.equal(validateResearchConfiguration({...custom,maxWeight:.34}),null);
+  const result = buildResearchConfiguration(custom);
+  assert.deepEqual(result.parameters?.factors,["momentum_20d","pe","roe"]);
+  assert.deepEqual(result.parameters?.inverted_factors,["pe"]);
+  assert.equal(result.key,buildResearchConfiguration({...custom,historicalFactors:["pe","roe","momentum_20d"]}).key);
+  assert.notEqual(result.key,buildResearchConfiguration({...custom,historicalInverted:[]}).key);
+  for (const values of [[],["pe","pe"],["unknown","pe"],["roe","pb"]])
+    assert.ok(validateResearchConfiguration({...custom,historicalFactors:values,weighting:"equal"}));
+  const keys=["momentum_20d","reversal_5d","turnover_20d","volatility_20d","pe","pb","roe","netprofit_yoy"];
+  assert.equal(validateResearchConfiguration({...custom,historicalFactors:keys,maxWeight:.125}),null);
+  assert.equal(validateResearchConfiguration({...base,mode:"composite",compositeFactors:keys}),null);
+  assert.ok(validateResearchConfiguration({...base,mode:"composite",compositeFactors:[...keys,"market_cap"]}));
 });

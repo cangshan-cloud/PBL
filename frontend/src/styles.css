@@ -18,3 +18,17 @@
 .coverage-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0;color:#68766f;font-size:12px}.coverage-pager>div{display:flex;gap:8px}.coverage-pager button{padding:8px 12px;background:#eef3e6;box-shadow:none}@media(max-width:560px){.coverage-pager{align-items:flex-start;flex-direction:column}}
 .coverage-filter{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}.coverage-filter label{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;color:#294438;cursor:pointer}.coverage-filter input{accent-color:#4b8057}.coverage-filter small{color:#7a887f;font-size:11px;line-height:1.5}
 .bundle-registration{display:grid;grid-template-columns:1.5fr 1fr auto;align-items:end;gap:16px;padding:22px;margin:18px 0}.bundle-registration h2{margin:5px 0}.bundle-registration small,.historical-audit small{color:#7d8982;font-size:11px;line-height:1.5}.bundle-registration label{display:grid;gap:6px;font-size:12px;color:#6f7d75}.bundle-registration input{height:43px;border:1px solid #dce1d8;border-radius:9px;padding:0 12px;font:inherit}.historical-audit{padding:24px;margin-top:14px}.historical-audit p{font-size:12px;color:#6f7d75;line-height:1.6}.historical-audit table{font-size:11px}.historical-audit small{display:block;margin-top:12px}@media(max-width:850px){.bundle-registration{grid-template-columns:1fr}.bundle-registration button{justify-self:start}}
+
+.mix-panel { margin-top: 12px; padding: 20px 24px; }
+.mix-panel .section-title, .mix-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mix-actions button, .mix-item button { padding: 6px 12px; font-size: 12px; }
+.mix-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); gap: 20px; }
+.mix-grid fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.mix-grid legend { color: #50665a; padding: 0; margin: 8px 0; font-size: 13px; font-weight: 600; }
+.mix-item { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; border: 1px solid #e4e9e2; border-radius: 8px; padding: 5px 9px; }
+.mix-item.selected { background: #f4f8ef; border-color: #cedec0; }
+.mix-item label { display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer; font-size: 14px; padding: 6px 0; }
+.mix-item input { accent-color: #285741; }
+.mix-item button { box-shadow: none; background: #dceadb; color: #214c38; white-space: nowrap; }
+.mix-item button[aria-pressed=true] { background: #fbeacb; color: #794717; }
+.mix-panel > p { margin: 10px 0 0; color: #52685a; font-size: 13px; line-height: 1.6; }

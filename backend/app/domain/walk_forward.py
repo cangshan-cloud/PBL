@@ -39,10 +39,18 @@ def _transform(items, params):
             for x in scores}
 
 
+def _common_keys(indexed):
+    maps = iter(indexed.values())
+    common = set(next(maps))
+    for mapping in maps:
+        common.intersection_update(mapping)
+    return sorted(common)
+
+
 def walk_forward(components, rows, positions, params, *, signals=None):
     keys = list(components)
     indexed = {k: _transform(v, params) for k, v in components.items()}
-    common = sorted(set.intersection(*(set(m) for m in indexed.values())))
+    common = _common_keys(indexed)
     if not common:
         raise ValueError("成分因子没有共同信号")
     by_day = defaultdict(list)
@@ -112,6 +120,7 @@ def walk_forward(components, rows, positions, params, *, signals=None):
     if controls:
         controls = (_labeled(controls[0]), controls[1])
     oos = {k: _labeled([x for x in m.values() if x.trade_date >= days[first]]) for k, m in indexed.items()}
+    del indexed, common, by_day
     _, diag = combine_factor_observations(oos, dict.fromkeys(keys, 1.), winsorize=False, standardize=False)
     clip = params.get("winsorize", True)
     diag.update(method=method, weights={}, component_preprocessing={
@@ -211,27 +220,31 @@ def historical_scores(components, calendar, members, params, rows, *, signals=No
             signals.extend(scores)
         return _labeled(scores), controls, None, None, None
     weights = dict.fromkeys(components, 1 / len(components))
-    if not controlled and signals is None:
+    custom = params.get("factor_set") == "custom"
+    if not custom and not controlled and signals is None:
         scores, diag = combine_factor_observations(components, weights)
         return scores, None, diag, None, None
 
     # Preserve suspended next-day securities in both standardization and OLS.
     indexed = {k: _transform(items, params) for k, items in components.items()}
-    common = sorted(set.intersection(*(set(m) for m in indexed.values())))
+    common = _common_keys(indexed)
     first = next(iter(indexed.values()))
     equal = [replace(first[s], factor=fmean(m[s].factor for m in indexed.values())) for s in common]
     scores, controls = prepare_signal(equal, rows, params, True)
     if signals is not None:
         signals.extend(scores)
-    if not controlled:
+    if not controlled and not custom:
         # Keep the original conditional IC series unchanged when execution is enabled.
         labeled, diag = combine_factor_observations({k: _labeled(v) for k, v in components.items()}, weights)
         return labeled, None, diag, None, None
-    baseline, info = controls
-    _, diag = combine_factor_observations({k: _labeled(m.values()) for k, m in indexed.items()},
-                                          weights, winsorize=False, standardize=False)
+    if controls:
+        baseline, info = controls
+        controls = (_labeled(baseline), info)
+    labeled_components = {k: _labeled(m.values()) for k, m in indexed.items()}
+    del indexed, first, common
+    _, diag = combine_factor_observations(labeled_components, weights, winsorize=False, standardize=False)
     diag["component_preprocessing"] = dict(winsorize=True, standardize=True, method="MAD", mad_scale=3.)
-    return _labeled(scores), (_labeled(baseline), info), diag, None, None
+    return _labeled(scores), controls, diag, None, None
 
 
 def add_historical_controls(result, controls, report, groups):

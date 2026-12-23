@@ -144,6 +144,39 @@ def load_historical_bundle(manifest_path: Path, expected_checksum: str | None = 
     return calendar, members, bars
 
 
+CUSTOM_WINDOWS = {**FACTOR_WINDOWS, **dict.fromkeys(financial.FACTORS, 0)}
+CUSTOM_NAMES = {"momentum_20d": "20日动量", "reversal_5d": "5日反转", "volatility_20d": "20日波动率",
+                "turnover_20d": "20日换手率", **financial.LABELS}
+
+
+def custom_selection(factors, inverted=None):
+    """Canonical order makes weight vectors and correlation pairs reproducible."""
+    if (not isinstance(factors, list) or not 1 <= len(factors) <= 8
+            or any(not isinstance(k, str) or k not in CUSTOM_WINDOWS for k in factors)
+            or len(set(factors)) != len(factors)):
+        raise ValueError("请选择 1～8 个不同的历史因子")
+    if inverted is None:
+        inverted = [k for k in factors if k in ("pe", "pb") and len(factors) > 1]
+    if (not isinstance(inverted, list) or any(k not in factors for k in inverted)
+            or len(set(inverted)) != len(inverted)):
+        raise ValueError("反向因子必须在所选因子内且不重复")
+    windows = {key: n for key, n in CUSTOM_WINDOWS.items() if key in factors}
+    return windows, [key for key in windows if key in inverted]
+
+
+def describe_selection(result, params):
+    choice = params.get("factor_set", "price")
+    if choice != "custom":
+        financial.describe(result, choice)
+        return
+    labels = [("反向" if k in params["inverted_factors"] else "正向") + CUSTOM_NAMES[k] for k in params["factors"]]
+    result["selection_notice"] = "、".join(labels) + "。先按方向处理，再按日去极值和标准化，取共同有效样本。"
+    if params.get("weighting", "equal") != "equal":
+        result["selection_notice"] += "滚动权重作用于处理后的信号，负权重会再次反转方向。"
+    if set(params["factors"]).intersection(financial.FACTORS):
+        result["financial_notice"] = financial.NOTICE
+
+
 def factor_windows(choice):
     if choice == "price":
         return FACTOR_WINDOWS
@@ -212,8 +245,6 @@ def calculate_historical_observations(
                 if value is None:
                     counts["financial_unavailable"] += 1
                     continue
-                if invert:
-                    value = -value
             elif factor == "momentum_20d":
                 value = closes[-1] / closes[0] - 1
             elif factor == "reversal_5d":
@@ -222,6 +253,8 @@ def calculate_historical_observations(
                 value = pstdev(closes[pos] / closes[pos - 1] - 1 for pos in range(1, len(closes)))
             else:
                 value = fmean(item.turnover for item in window_bars)
+            if invert:
+                value = -value
             counts["factor_signal"] += 1
             label_reason = None
             if next_day is None:
