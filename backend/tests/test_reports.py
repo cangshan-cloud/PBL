@@ -30,6 +30,20 @@ class ReportTests(unittest.TestCase):
         self.engine.dispose()
         self.temp_dir.cleanup()
 
+    def test_account_chart_distinguishes_index_and_account(self):
+        from app.services.reports import _account_chart
+        sim = {"config":{"capital":100}, "daily":[
+            {"date":"2025-01-02","equity":100,"index_nav":1.},
+            {"date":"2025-01-03","equity":90,"index_nav":1.1}]}
+        single = _account_chart(sim)
+        self.assertEqual(single.count("<polyline"), 1)
+        self.assertNotIn("沪深300", single)
+        sim["enhancement"] = {"code":"000300"}
+        paired = _account_chart(sim)
+        self.assertIn("账户与基准净值", paired)
+        self.assertIn("沪深300", paired)
+        self.assertEqual(paired.count("<polyline"), 2)
+
     def test_successful_run_creates_report_artifact(self):
         with Session(self.engine, expire_on_commit=False) as session:
             run = create_research_run(session, {"factor": "momentum_20d", "lookback": 20, "groups": 5})

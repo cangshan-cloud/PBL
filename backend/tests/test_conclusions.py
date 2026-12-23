@@ -82,6 +82,10 @@ class ConclusionTests(unittest.TestCase):
             report = next(item for item in run.artifacts if item.artifact_type == "report_html")
             report_text = Path(report.storage_uri).read_text(encoding="utf-8")
             self.assertIn("结构化结论草稿", report_text)
+            self.assertIn('aria-label="报告目录"', report_text)
+            self.assertNotIn("href='#account'", report_text)
+            self.assertNotIn("href='#rolling'", report_text)
+            self.assertLess(report_text.index('id="summary"'), report_text.index('id="charts"'))
             self.assertIn(conclusion["headline"], report_text)
 
     def test_rejects_conclusion_for_unfinished_run(self):

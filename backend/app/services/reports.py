@@ -328,6 +328,16 @@ def _annual_section(result):
             + "</tbody></table><p>" + html.escape(result["historical_notice"]) + "</p>")
 
 
+def _account_chart(sim):
+    points = sim["daily"]
+    capital = sim["config"]["capital"]
+    series = [("模拟账户", [x["equity"] / capital for x in points], "#176548")]
+    if sim.get("enhancement"):
+        series.append(("沪深300", [x["index_nav"] for x in points], "#b86e25"))
+    return _svg_chart("账户与基准净值" if len(series) > 1 else "模拟账户净值",
+                      [x["date"] for x in points], series, baseline=1.)
+
+
 def _execution_section(result):
     sim = result.get("execution")
     if not sim:
@@ -343,7 +353,7 @@ def _execution_section(result):
             f"最大回撤 {_fmt(sim['max_drawdown'], True)}，期末持仓 {last['positions']} 只。</p>"
             f"<p>成交 {sim['filled_orders']} 笔，佣金 {sim['commission']:,.2f} 元，印花税 {sim['stamp']:,.2f} 元，"
             f"滑点 {sim['slippage']:,.2f} 元。受限订单（含部分成交）{html.escape(reasons)}。</p>"
-            f"<p>{html.escape(sim['notice'])}</p>" + _enhancement_section(sim))
+            f"<p>{html.escape(sim['notice'])}</p>" + _enhancement_section(sim) + _account_chart(sim))
 
 
 def _risk_section(result: dict) -> str:
@@ -716,25 +726,37 @@ body{{font-family:Inter,'PingFang SC','Microsoft YaHei',sans-serif;color:#173128
 .print-series-note{{display:none}}@media print{{.series-detail{{display:none}}.print-series-note{{display:block;padding:10px 12px;border-left:3px solid #d5a22f;background:#fff9eb;font-size:12px}}}}
 .brief{{margin:22px 0;padding:16px 22px;border-left:4px solid #26775b;background:#e8f1ec;break-inside:avoid}}.brief h3{{margin:0 0 8px}}.brief p{{margin:6px 0}}.month-table{{overflow-x:auto;font-variant-numeric:tabular-nums}}.month-table td:not(:first-child),.month-table th:not(:first-child){{text-align:right}}
 @media print{{.month-table{{overflow:visible}}.month-table table{{font-size:10pt}}thead{{display:table-header-group}}tr,h3{{break-inside:avoid}}h3{{break-after:avoid}}}}
+nav{{display:flex;flex-wrap:wrap;gap:8px 22px;padding:16px 0;border-bottom:1px solid #b7c9bf}}
+nav a,footer a{{color:#12674e;text-underline-offset:4px;font-size:14px}}
+main{{overflow-wrap:anywhere;line-height:1.6}}.metric,.meta,td{{font-variant-numeric:tabular-nums}}
+@media screen{{main>table,.risk>table{{display:block;overflow-x:auto}}main>table>thead,main>table>tbody{{min-width:100%}}th{{white-space:nowrap}}}}
+@media(max-width:600px){{h1{{font-size:26px}}.metric{{min-width:0;padding:10px}}.metric b{{font-size:20px}}}}
+@media print{{nav,footer a{{display:none}}}}
 </style></head><body><main>
 <header><p class="tag">FACTORLAB · {report_kind}</p><h1>{html.escape(experiment.name)}</h1><p>报告由结构化研究结果自动生成，所有版本与参数均绑定到本次Run。价格口径：{price_basis_text}。</p></header>
-{_rolling_table(result.get("walk_forward"))}
+<nav aria-label="报告目录" id="contents"><a href="#summary">研究摘要</a>
+{"<a href='#account'>交易回测</a>" if result.get("execution") else ""}
+{"<a href='#rolling'>滚动窗口</a>" if result.get("walk_forward") else ""}
+<a href="#definition">因子与参数</a><a href="#charts">图表</a><a href="#conclusion">研究结论</a></nav>
 {demo_disclosure}
+<div id="summary"></div>
 <h2>一、研究摘要</h2><div class="grid"><div class="metric">有效观测<b>{int(result.get('coverage', 0))}</b></div><div class="metric">IC均值<b>{_fmt(result.get('ic_mean'))}</b></div><div class="metric">Rank IC<b>{_fmt(result.get('rank_ic_mean'))}</b></div><div class="metric">ICIR（未年化）<b>{_fmt(result.get('icir'))}</b></div><div class="metric">IC为正比例<b>{_fmt(result.get('ic_positive_ratio'), True)}</b></div><div class="metric">毛多空累计收益<b>{_fmt(result.get('long_short_total_return'), True)}</b></div><div class="metric">成本后多空累计收益<b>{_fmt(result.get('long_short_net_total_return'), True)}</b></div><div class="metric">单边成本假设<b>{_fmt(result.get('transaction_cost_bps'))} bps</b></div><div class="metric">多空日均毛收益<b>{_fmt(result.get('long_short_mean'), True)}</b></div><div class="metric">多空平均双边换手<b>{_fmt(result.get('long_short_turnover'), True)}</b></div><div class="metric">头部组换手率<b>{_fmt(result.get('top_group_turnover'), True)}</b></div></div>
+{_annual_section(result)}
+<div id="account"></div>{_execution_section(result)}
 {_research_brief(result)}
 {_screening_section(result)}
-{_annual_section(result)}
-{_execution_section(result)}
+<div id="rolling"></div>{_rolling_table(result.get("walk_forward"))}
 {_risk_section(result)}
+<div id="definition"></div>
 <h2>二、因子定义</h2><div class="meta-grid"><div class="meta"><small>因子</small><b>{html.escape(factor.name)}</b></div><div class="meta"><small>版本</small><b>{html.escape(factor.version)}</b></div><div class="meta"><small>公式</small><b>{html.escape(factor.formula)}</b></div><div class="meta"><small>检验时点</small><b>t日因子 → t+1日收益</b></div></div><p>{html.escape(factor.description)}</p>
 {component_rows}<h2>数据与复现信息</h2><div class="meta-grid"><div class="meta"><small>数据集</small><b>{html.escape(dataset.name)}</b></div><div class="meta"><small>数据版本</small><b>{html.escape(dataset.version)}</b></div><div class="meta"><small>数据校验和</small><b>{html.escape(dataset.checksum[:16])}…</b></div><div class="meta"><small>代码版本</small><b>{html.escape(experiment.code_version)}</b></div><div class="meta"><small>Run ID</small><b>{html.escape(run.id)}</b></div><div class="meta"><small>状态</small><b>success</b></div><div class="meta"><small>因子日期范围</small><b>{html.escape(str(sample.get('start_date') or '数据起点'))} 至 {html.escape(str(sample.get('end_date') or '数据终点'))}</b></div><div class="meta"><small>实际证券数量</small><b>{int(sample.get('resolved_symbol_count', dataset.symbol_count))}</b></div></div>
 <h2>四、研究参数</h2><pre>{parameters}</pre><p><b>预处理口径：</b>{html.escape(preprocessing_text)}</p>
 {_exposure_section(result)}
 <h2>五、分组结果</h2><p>全截面因子同值而跳过分组的日期：{int(result.get('group_skipped_constant_factor_days', 0))} 天；有效证券数少于目标分组数而跳过的日期：{int(result.get('group_skipped_insufficient_sample_days', 0))} 天。上述日期均不计入分组及多空收益；IC 可计算时仍保留。</p><table><thead><tr><th>因子分组</th><th>平均下一日收益</th><th>期末净值</th></tr></thead><tbody>{groups}</tbody></table>{coverage_section}{split_section}
-<h2>时间序列与分布图</h2><p>曲线使用本次 Run 保存的结构化序列；断点表示该日指标不可计算，不按零填补。</p>{ic_chart}{histogram_chart}{group_nav_chart}{nav_chart}{daily_series_detail}
-<h2>六、结构化结论草稿</h2><div class="risk"><p><b>{html.escape(conclusion['headline'])}</b></p><h3>证据</h3><ul>{conclusion_evidence}</ul><h3>限制</h3><ul>{conclusion_limits}</ul><h3>建议下一步</h3><ol>{conclusion_next}</ol><p>{html.escape(conclusion['disclaimer'])}</p></div>
-<h2>七、口径与风险说明</h2><div class="risk"><p>本报告仅用于课程研究，不构成投资建议。样例或历史统计结果不能保证未来表现。</p><ul><li>因子在交易日收盘后形成，最早用于下一交易日收益检验。</li><li>ICIR为IC均值除以IC总体标准差，未做年化。</li><li>成本后收益仅按成员换手扣减固定单边成本，仍未模拟印花税差异、非线性冲击成本、涨跌停和停牌。</li><li>头部组换手率为相邻交易日最高因子组成员变化比例。</li><li>结果受样本范围、复权方式、停牌处理和数据质量影响。</li><li>{html.escape(universe_risk)}</li><li>财务类因子必须按照实际披露日期生效，避免前视偏差。</li></ul></div>
-<footer>FactorLab自动报告 · Run {html.escape(run.id)} · 生成时间以任务完成时间为准</footer>
+<div id="charts"></div><h2>时间序列与分布图</h2><p>曲线使用本次 Run 保存的结构化序列；断点表示该日指标不可计算，不按零填补。</p>{ic_chart}{histogram_chart}{group_nav_chart}{nav_chart}{daily_series_detail}
+<div id="conclusion"></div><h2>六、结构化结论草稿</h2><div class="risk"><p><b>{html.escape(conclusion['headline'])}</b></p><h3>证据</h3><ul>{conclusion_evidence}</ul><h3>限制</h3><ul>{conclusion_limits}</ul><h3>建议下一步</h3><ol>{conclusion_next}</ol><p>{html.escape(conclusion['disclaimer'])}</p></div>
+<h2>七、口径与风险说明</h2><div class="risk"><p>本报告仅用于课程研究，不构成投资建议。样例或历史统计结果不能保证未来表现。</p><ul><li>因子在交易日收盘后形成，最早用于下一交易日收益检验。</li><li>ICIR为IC均值除以IC总体标准差，未做年化。</li><li>分组多空净收益仅按成员换手扣减固定单边成本，未模拟印花税差异、非线性冲击成本、涨跌停和停牌。如启用交易回测，模拟账户按独立成交规则核算，两者不可混用。</li><li>头部组换手率为相邻交易日最高因子组成员变化比例。</li><li>结果受样本范围、复权方式、停牌处理和数据质量影响。</li><li>{html.escape(universe_risk)}</li><li>财务类因子必须按照实际披露日期生效，避免前视偏差。</li></ul></div>
+<footer><a href="#contents">返回目录</a> · FactorLab自动报告 · Run {html.escape(run.id)} · 生成时间以任务完成时间为准</footer>
 </main></body></html>"""
 
 
