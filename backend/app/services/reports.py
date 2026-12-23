@@ -92,9 +92,9 @@ def _rolling_table(plan):
         changes = "".join(
             f"<li>{html.escape(change['date'])} 调入 {html.escape('、'.join(change['added']) or '无')}，"
             f"调出 {html.escape('、'.join(change['removed']) or '无')}</li>" for change in universe["changes"])
-        roster = (f"<h3>沪深 300 动态股票池</h3><p>全年 {universe['roster_days']} 个成员日，"
+        roster = (f"<h3>沪深 300 动态股票池</h3><p>研究期间 {universe['roster_days']} 个成员日，"
                   f"累计 {universe['unique_members']} 只成分，样本外有收益观测 {universe['oos_members']} 只。"
-                  "按信号日名单入池，次日调出仍按可用行情核算。下方历史排除审计覆盖全年。</p>"
+                  "按信号日名单入池，次日调出仍按可用行情核算。下方历史排除审计覆盖研究期间。</p>"
                   f"<ul>{changes}</ul>")
     strategy_table = ""
     rule = "成分日 IC 均值除以各均值绝对值之和，保留正负号。"
@@ -259,6 +259,27 @@ def _enhancement_section(sim):
             f"共 {len(sim['daily']) - 1} 个收益日。</p><p>{html.escape(data['notice'])}</p>")
 
 
+def _annual_section(result):
+    if not result.get("annual_breakdown"):
+        return ""
+
+    def cell(row, key):
+        value = row.get(key)
+        if value is None:
+            return "—"
+        return f"{value:.4f}" if key in ("ic", "rank_ic") else f"{value:.2%}"
+
+    rows = "".join(
+        f"<tr><td>{int(row['year'])}</td><td>{int(row['days'])}</td>"
+        + "".join(f"<td>{cell(row, key)}</td>" for key in ("ic", "rank_ic", "account_return", "index_return", "excess"))
+        + "</tr>" for row in result["annual_breakdown"])
+    return ("<h2>年度研究表现</h2><p>按评估日计算年度均值，滚动策略仅含样本外。"
+            "首年从首次评估日收盘起算，后续承接上年末账户与指数。未启用的指标显示为横线。</p>"
+            "<table><thead><tr><th>年份</th><th>评估日</th><th>平均 IC</th><th>平均 Rank IC</th>"
+            "<th>账户收益</th><th>沪深300</th><th>超额</th></tr></thead><tbody>" + rows
+            + "</tbody></table><p>" + html.escape(result["historical_notice"]) + "</p>")
+
+
 def _execution_section(result):
     sim = result.get("execution")
     if not sim:
@@ -408,7 +429,7 @@ def _exposure_section(result: dict) -> str:
     source = "分类与市值取自上传文件，需另核对历史时点和单位。"
     if exposure:
         gaps = "、".join(f"{code}（{days} 日）" for code, days in exposure["excluded_by_symbol"].items())
-        source = (f"全年成分日估值匹配 {exposure['matched_rows']} / {exposure['member_rows']}。"
+        source = (f"完整数据包成分日估值匹配 {exposure['matched_rows']} / {exposure['member_rows']}。"
                   + (f"排除 {gaps}。" if gaps else "") + exposure["notice"])
     target = ("合成后的组合得分。成分 IC 和相关矩阵仍描述调整前的成分" if info["target"] == "composite"
               else "单因子得分")
@@ -465,7 +486,8 @@ def build_report_html(run: Run, result: dict) -> str:
     ) + ("，截面Z-score标准化" if preprocessing.get("standardize") else "，不标准化")
     composite = result.get("composite")
     sample = result.get("sample", {})
-    price_basis_text = ("封存包源 close（BaoStock adjustflag=1）" if result.get("historical_audit")
+    price_basis_text = ("未复权行情按前收参考价逐日衔接" if result.get("annual_breakdown")
+                        else "封存包源 close（BaoStock adjustflag=1）" if result.get("historical_audit")
                         else "close × adj_factor" if sample.get("price_basis") == "factor_adjusted" else "导入的 close")
     ic_points = result.get("ic_series", [])
     known_dates = tuple(str(item["date"]) for item in result.get("daily_coverage", []))
@@ -625,7 +647,7 @@ def build_report_html(run: Run, result: dict) -> str:
             for key, item in historical.items()
         )
         component_rows += (
-            '<h2>历史样本与排除审计</h2><p>2024 年按日历史成分、停牌/ST 与成交量筛选；'
+            '<h2>历史样本与排除审计</h2><p>所选期间按日历史成分、停牌/ST 与成交量筛选；'
             '因子使用连续市场交易日窗口，收益仅取下一市场交易日。完整逐日计数见结构化结果。'
             '这只是条件研究检验，不是可成交回测，也不能宣称完全消除偏差。</p>'
             '<table><thead><tr><th>因子</th><th>有效因子信号</th><th>有效次日收益</th>'
@@ -648,6 +670,7 @@ body{{font-family:Inter,'PingFang SC','Microsoft YaHei',sans-serif;color:#173128
 {demo_disclosure}
 <h2>一、研究摘要</h2><div class="grid"><div class="metric">有效观测<b>{int(result.get('coverage', 0))}</b></div><div class="metric">IC均值<b>{_fmt(result.get('ic_mean'))}</b></div><div class="metric">Rank IC<b>{_fmt(result.get('rank_ic_mean'))}</b></div><div class="metric">ICIR（未年化）<b>{_fmt(result.get('icir'))}</b></div><div class="metric">IC为正比例<b>{_fmt(result.get('ic_positive_ratio'), True)}</b></div><div class="metric">毛多空累计收益<b>{_fmt(result.get('long_short_total_return'), True)}</b></div><div class="metric">成本后多空累计收益<b>{_fmt(result.get('long_short_net_total_return'), True)}</b></div><div class="metric">单边成本假设<b>{_fmt(result.get('transaction_cost_bps'))} bps</b></div><div class="metric">多空日均毛收益<b>{_fmt(result.get('long_short_mean'), True)}</b></div><div class="metric">多空平均双边换手<b>{_fmt(result.get('long_short_turnover'), True)}</b></div><div class="metric">头部组换手率<b>{_fmt(result.get('top_group_turnover'), True)}</b></div></div>
 {_research_brief(result)}
+{_annual_section(result)}
 {_execution_section(result)}
 {_risk_section(result)}
 <h2>二、因子定义</h2><div class="meta-grid"><div class="meta"><small>因子</small><b>{html.escape(factor.name)}</b></div><div class="meta"><small>版本</small><b>{html.escape(factor.version)}</b></div><div class="meta"><small>公式</small><b>{html.escape(factor.formula)}</b></div><div class="meta"><small>检验时点</small><b>t日因子 → t+1日收益</b></div></div><p>{html.escape(factor.description)}</p>

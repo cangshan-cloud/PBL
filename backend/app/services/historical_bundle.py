@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 
-BUNDLE_ID = re.compile(r"hs300_2024_[0-9a-f]{16}\Z")
+BUNDLE_ID = re.compile(r"hs300_(?:2024|2020_2025)_[0-9a-f]{16}\Z")
 IDENTITY_FIELDS = (
     "schema_version", "research_start", "research_end", "price_basis",
     "price_adjustflag", "factor_windows", "file_sha256",
@@ -33,7 +33,17 @@ def verify_historical_bundle(manifest_path: Path, expected_checksum: str | None 
         raise ValueError("invalid historical bundle manifest") from exc
     if not isinstance(hashes, dict) or not hashes:
         raise ValueError("historical bundle file list is empty")
-    if (manifest["schema_version"], manifest["research_start"], manifest["research_end"]) != (1, "2024-01-01", "2024-12-31"):
+    schema = manifest["schema_version"]
+    period = (manifest["research_start"], manifest["research_end"])
+    if schema == 2 and period == ("2020-01-01", "2025-12-31"):
+        prefix = "hs300_2020_2025"
+        if (manifest.get("member_rows"), manifest.get("member_trading_days")) != (436500, 1455):
+            raise ValueError("incomplete six-year historical bundle")
+        if not {"sources.json", "benchmark/tencent-sh000300.json"} <= hashes.keys():
+            raise ValueError("missing six-year source metadata")
+    elif schema == 1 and period == ("2024-01-01", "2024-12-31"):
+        prefix = "hs300_2024"
+    else:
         raise ValueError("unsupported historical bundle range or schema")
     if manifest["price_basis"] != "source_close" or manifest["price_adjustflag"] != "1":
         raise ValueError("unsupported historical bundle price convention")
@@ -54,8 +64,12 @@ def verify_historical_bundle(manifest_path: Path, expected_checksum: str | None 
         with (bundle_dir / relative).open("rb") as handle:
             if hashlib.file_digest(handle, "sha256").hexdigest() != digest:
                 raise ValueError(f"historical bundle file checksum mismatch: {name}")
+    if schema == 2:
+        sources = json.loads((bundle_dir / "sources.json").read_bytes())
+        if not isinstance(sources, dict) or sources.get("adjustment") != "chain_previous_close_over_preclose":
+            raise ValueError("unsupported six-year price chain")
     version = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    if manifest.get("version_sha256") != version or manifest.get("bundle_id") != f"hs300_2024_{version[:16]}":
+    if manifest.get("version_sha256") != version or manifest.get("bundle_id") != f"{prefix}_{version[:16]}":
         raise ValueError("historical bundle identity mismatch")
     if bundle_dir.name != manifest["bundle_id"]:
         raise ValueError("historical bundle directory identity mismatch")

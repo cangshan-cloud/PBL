@@ -18,6 +18,7 @@ from app.domain.research import Observation, PriceRow
 from app.domain.weight_optimizer import DEFAULTS, METHODS, options
 from app.services.historical_exposures import load_exposures
 from app.services.benchmark import load_benchmark
+from app.services import multiyear
 from app.domain.execution import simulate
 from app.schemas import ExecutionConfig
 from app.domain.walk_forward import historical_scores, add_historical_controls, walk_forward, summarize
@@ -267,7 +268,10 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
     if dataset.status != "published" or (dataset.quality_report or {}).get("dataset_kind") != "hs300_bundle_v1":
         raise ValueError("historical research requires a published CSI 300 bundle")
     validation_start = parameters.get("validation_start_date")
-    if validation_start is not None and validation_start != "2024-07-01":
+    multi = dataset.dataset_key == multiyear.KEY
+    if not multi and any(parameters.get(k) is not None for k in ("start_year", "end_year")):
+        raise ValueError("请使用跨年数据包选择研究年份")
+    if not multi and validation_start is not None and validation_start != "2024-07-01":
         raise ValueError("historical validation_start_date must be 2024-07-01")
     parameters = dict(parameters)
     if parameters.get("execution") is not None:
@@ -281,10 +285,17 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
         raise ValueError("请选择含行业市值的沪深300历史包")
     # 117 pre-July roster days minus the embargo, or 242 minus embargo and one test day.
     limit = 116 if validation_start else (239 if parameters.get("execution") else 240)
+    years = {}
+    label = "2024"
+    if multi:
+        start, end, limit = multiyear.period(parameters.get("start_year"), parameters.get("end_year"),
+                                            validation_start, bool(parameters.get("execution")))
+        years = dict(start_year=start, end_year=end)
+        label = str(start) if start == end else f"{start}—{end}"
     weighting, rolling = _weighting(parameters, limit)
     factor = ensure_composite_factor(session, weighting)
     stored = {
-        "mode": "historical_hs300_2024", "dataset_version_id": dataset.id,
+        "mode": multiyear.MODE if multi else "historical_hs300_2024", "dataset_version_id": dataset.id, **years,
         **({"neutralization": control} if control != "none" else {}),
         **({"execution": parameters["execution"]} if parameters.get("execution") else {}),
         "groups": int(parameters.get("groups", 5)), "factors": list(FACTOR_WINDOWS),
@@ -305,7 +316,7 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
     if validation_start is not None:
         stored["validation_start_date"] = validation_start
     experiment = Experiment(
-        name=_research_name(f"2024沪深300动态池{METHODS[weighting]}研究" if rolling else "2024沪深300历史四因子研究", stored)
+        name=_research_name(f"{label}沪深300动态池{METHODS[weighting]}研究" if rolling else f"{label}沪深300历史四因子研究", stored)
         + (" · 指数增强" if stored.get("execution", {}).get("enhancement")
            else " · 交易回测" if stored.get("execution") else ""),
         dataset_version_id=dataset.id,
@@ -510,7 +521,7 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             raise ValueError("研究任务的代码指纹与当前 Worker 不一致；请使用相同源码版本重试")
         parameters = run.experiment.parameters
         dataset = run.experiment.dataset_version
-        if parameters.get("mode") == "historical_hs300_2024":
+        if parameters.get("mode") in {"historical_hs300_2024", "historical_hs300"}:
             if dataset.status != "published" or (dataset.quality_report or {}).get("dataset_kind") != "hs300_bundle_v1":
                 raise ValueError("historical research requires a published CSI 300 bundle")
             calendar, members, bars = load_historical_bundle(Path(dataset.storage_uri), dataset.checksum)
@@ -521,9 +532,14 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             industry_names = {}
             closes = {} if signals is not None else None
             if parameters.get("neutralization", "none") != "none" or signals is not None:
-                rows, report = load_exposures(Path(dataset.storage_uri), dataset.checksum, members, closes=closes, industry_names=industry_names)
+                rows, report = load_exposures(Path(dataset.storage_uri), dataset.checksum, members, closes=closes, industry_names=industry_names, bars=bars)
                 if report != dataset.quality_report.get("historical_exposures"):
                     raise ValueError("行业市值覆盖与注册记录不一致")
+            full_members = members
+            multi = parameters["mode"] == multiyear.MODE
+            if multi:
+                members, bars, rows = multiyear.select_period(members, bars, rows, closes,
+                                                              parameters["start_year"], parameters["end_year"])
             components = {}
             audit = {}
             for key in FACTOR_WINDOWS:
@@ -555,7 +571,7 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 result["historical_exposures"] = report
                 benchmark = None
                 if parameters["execution"].get("enhancement"):
-                    benchmark = load_benchmark(Path(dataset.storage_uri), dataset.checksum, members)
+                    benchmark = load_benchmark(Path(dataset.storage_uri), dataset.checksum, full_members)
                     if benchmark[2] != dataset.quality_report.get("benchmark"):
                         raise ValueError("沪深300基准与注册记录不一致")
                 result["execution"] = simulate(signals, coverage_days, bars, closes, parameters["execution"],
@@ -573,6 +589,9 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 "historical_bundle_id": (dataset.quality_report or {}).get("bundle_id"),
                 "interpretation": "conditional_research_not_executable_trading",
             }
+            if multi:
+                result["sample"].update(start_date=f"{parameters['start_year']}-01-01", end_date=f"{parameters['end_year']}-12-31")
+                multiyear.annual_breakdown(result)
             return _publish_results(session, run, observations, result, "historical_hs300_result.json")
         rows = load_price_file(Path(dataset.storage_uri), expected_checksum=dataset.checksum)
         add_run_log(session, run, "dataset_loaded", f"数据校验通过，读取{len(rows)}行记录")

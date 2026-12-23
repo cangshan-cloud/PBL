@@ -352,17 +352,19 @@ def register_hs300_bundle(session: Session, *, bundle_id: str, data_root: Path,
     verified = verify_historical_bundle(manifest_path)
     manifest = verified["manifest"]
     version = manifest["version_sha256"][:16]
+    multi = manifest["schema_version"] == 2
+    key = "hs300_2020_2025" if multi else "hs300_2024"
     existing = session.scalar(select(DatasetVersion).where(
-        DatasetVersion.dataset_key == "hs300_2024", DatasetVersion.version == version,
+        DatasetVersion.dataset_key == key, DatasetVersion.version == version,
     ))
     if existing is not None:
         raise DatasetValidationError("历史数据包已注册")
     extra = {}
-    if any(k.startswith("exposures/") for k in manifest["file_sha256"]):
+    if multi or any(k.startswith("exposures/") for k in manifest["file_sha256"]):
         from app.domain.historical_research import load_historical_bundle
         from app.services.historical_exposures import load_exposures
-        _, members, _ = load_historical_bundle(manifest_path, verified["checksum"])
-        _, extra["historical_exposures"] = load_exposures(manifest_path, verified["checksum"], members)
+        _, members, bars = load_historical_bundle(manifest_path, verified["checksum"])
+        _, extra["historical_exposures"] = load_exposures(manifest_path, verified["checksum"], members, bars=bars)
         from app.services.benchmark import INDEX, load_benchmark
         if INDEX in manifest["file_sha256"]:
             _, _, extra["benchmark"] = load_benchmark(manifest_path, verified["checksum"], members)
@@ -370,7 +372,7 @@ def register_hs300_bundle(session: Session, *, bundle_id: str, data_root: Path,
     if "benchmark" in extra:
         suffix += " · 指数增强"
     dataset = DatasetVersion(
-        dataset_key="hs300_2024", name="沪深300历史成分与行情（2024）" + suffix,
+        dataset_key=key, name=("沪深300历史研究（2020—2025）" if multi else "沪深300历史成分与行情（2024）") + suffix,
         version=version, market="CN_A", frequency="1d",
         start_date=date.fromisoformat(manifest["research_start"]),
         end_date=date.fromisoformat(manifest["research_end"]),

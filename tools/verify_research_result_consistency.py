@@ -472,6 +472,36 @@ def verify_execution(sim, config, dates):
     return {"execution_days": len(dates), "execution_orders": cursor, "execution_fills": fills}
 
 
+def verify_annual(result):
+    points = result["ic_series"]
+    daily = result.get("execution", {}).get("daily", [])
+    rows = result["annual_breakdown"]
+    if [r["year"] for r in rows] != sorted({p["date"][:4] for p in points}):
+        raise ValueError("annual years mismatch")
+    previous = None
+    for row in rows:
+        year = row["year"]
+        signals = [p for p in points if p["date"][:4] == year]
+        if len(signals) != row["days"]:
+            raise ValueError("annual days mismatch")
+        for key in ("ic", "rank_ic"):
+            values = [p[key] for p in signals if p[key] is not None]
+            if len(values) != row["valid_" + key]:
+                raise ValueError("annual IC count mismatch")
+            _optional_close(row[key], math.fsum(values) / len(values) if values else None, key)
+        if daily:
+            period = [p for p in daily if p["date"][:4] == year]
+            start, end = previous or period[0], period[-1]
+            earned = end["equity"] / start["equity"] - 1
+            _close(row["account_return"], earned, "annual account")
+            if "index_close" in end:
+                ref = end["index_close"] / start["index_close"] - 1
+                _close(row["index_return"], ref, "annual index")
+                _close(row["excess"], earned - ref, "annual excess")
+            previous = end
+    return {"annual_periods": len(rows)}
+
+
 def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) -> dict[str, int]:
     bundle = load_verified_export(bundle_path, require_v2=require_v2)
     result = bundle["result"]
@@ -638,6 +668,8 @@ def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) ->
     parameters = task.get("parameters") if isinstance(task, dict) else None
     if "execution" in result or (parameters or {}).get("execution") is not None:
         summary.update(verify_execution(result["execution"], parameters["execution"], [x["date"] for x in daily]))
+    if (parameters or {}).get("mode") == "historical_hs300":
+        summary.update(verify_annual(result))
     declared_cutoff = parameters.get("validation_start_date") if isinstance(parameters, dict) else None
     if "walk_forward" in result or (parameters or {}).get("weighting") in ("rolling_ic", "rolling_icir", "optimized"):
         summary.update(verify_rolling_consistency(result, parameters or {}))

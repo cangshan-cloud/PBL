@@ -12,11 +12,15 @@ NOTICE = ("东方财富历史估值板块的当时可见性与后续修订未经
           "总市值按当日未复权收盘价与总股本核对。缺失证券不补值，不改变原始成分名单。")
 
 
-def load_exposures(path: Path, checksum: str, members, *, closes=None, industry_names=None):
+def load_exposures(path: Path, checksum: str, members, *, closes=None, industry_names=None, bars=None):
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != checksum:
         raise ValueError("历史包清单摘要不匹配")
-    hashes = json.loads(raw)["file_sha256"]
+    manifest = json.loads(raw)
+    hashes = manifest["file_sha256"]
+    if manifest.get("schema_version") == 2:
+        from app.services.multiyear import load_fundamentals
+        return load_fundamentals(path, hashes, members, closes, industry_names, bars)
     codes = sorted(set.union(*members.values()))
     symbols = {code: code[3:] + "." + code[:2].upper() for code in codes}
     files = {key for key in hashes if key.startswith("exposures/")}

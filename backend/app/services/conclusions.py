@@ -79,7 +79,7 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
         limitations.append("已实现的验证收益可进入下一轮训练，事后调参会引入选择偏差。")
     if result.get("historical_exposures"):
         exposure = result["historical_exposures"]
-        limitations.append(f"全年成分日估值匹配 {exposure['matched_rows']} / {exposure['member_rows']}。"
+        limitations.append(f"完整数据包成分日估值匹配 {exposure['matched_rows']} / {exposure['member_rows']}。"
                            + exposure["notice"])
     if result.get("market_exposures"):
         limitations.append("东方财富历史记录中的行业字段未核验当时可见性。固定样本存在选择偏差，勿外推到全市场。")
@@ -91,7 +91,7 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
     if (run.experiment.dataset_version.dataset_key == "demo_daily"
             or getattr(run.experiment.dataset_version, "checksum", None) == SYNTHETIC_SHA256):
         limitations.insert(0, "当前使用仓库合成演示数据，只能用于软件验收，不得形成真实市场或投资结论。")
-    historical = run.experiment.parameters.get("mode") == "historical_hs300_2024"
+    historical = run.experiment.parameters.get("mode") in {"historical_hs300_2024", "historical_hs300"}
     if historical:
         limitations.insert(0, "本研究按历史查询成分与交易状态筛选，但成分生效时点和数据来源仍需持续核验，不能宣称完全消除偏差或模拟真实成交。")
     if date_count < 60:

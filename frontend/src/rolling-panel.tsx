@@ -54,8 +54,8 @@ export function RollingPanel({plan, runId, factorName, net}: {
       <h2>滚动样本外验证 · {folds.length} 段</h2></div>
       <button className="secondary" onClick={() => exportFolds(runId, plan)}>导出分段权重 CSV</button></div>
     {plan.universe && <details className="roster-changes">
-      <summary>沪深 300 动态股票池 · 全年 {plan.universe.roster_days} 日 · {plan.universe.unique_members} 只证券 · {plan.universe.changes.length} 次名单变化</summary>
-      <p>全年候选 {plan.universe.candidate_count.toLocaleString()} 条，样本外有有效收益的证券共 {plan.universe.oos_members} 只。以当日历史名单为准，首日不计为调入。</p>
+      <summary>沪深 300 动态股票池 · 研究期间 {plan.universe.roster_days} 日 · {plan.universe.unique_members} 只证券 · {plan.universe.changes.length} 次名单变化</summary>
+      <p>研究期间候选 {plan.universe.candidate_count.toLocaleString()} 条，样本外有有效收益的证券共 {plan.universe.oos_members} 只。以当日历史名单为准，首日不计为调入。</p>
       {plan.universe.changes.map(change => <div key={change.date}><b>{change.date} · 相对 {change.previous_date}</b>
         <p>调入 {change.added.length} 只　{change.added.join("、")}</p>
         <p>调出 {change.removed.length} 只　{change.removed.join("、")}</p></div>)}

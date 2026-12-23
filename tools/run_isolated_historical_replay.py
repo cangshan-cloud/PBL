@@ -48,8 +48,6 @@ def require_private_new_output(output_dir: Path) -> Path:
 def run_isolated_replay(manifest_path: Path, output_dir: Path,
                         validation_start_date: str | None = None) -> dict[str, object]:
     target = require_private_new_output(output_dir)
-    if validation_start_date not in {None, "2024-07-01"}:
-        raise ValueError("historical validation_start_date must be 2024-07-01")
     verified = verify_historical_bundle(manifest_path)
     manifest = verified["manifest"]
     with tempfile.TemporaryDirectory(prefix="factorlab-historical-replay-") as temporary:
@@ -58,7 +56,7 @@ def run_isolated_replay(manifest_path: Path, output_dir: Path,
             Base.metadata.create_all(engine)
             with Session(engine, expire_on_commit=False) as session:
                 dataset = DatasetVersion(
-                    dataset_key="hs300_2024", name="isolated replay", version="current",
+                    dataset_key="hs300_2020_2025" if manifest["schema_version"] == 2 else "hs300_2024", name="isolated replay", version="current",
                     checksum=verified["checksum"], storage_uri=str(manifest_path),
                     source_filename="manifest.json", row_count=manifest["price_rows"],
                     symbol_count=manifest["price_symbols"],
@@ -102,7 +100,7 @@ def main() -> None:
     parser.add_argument("output_dir", type=Path)
     parser.add_argument("--acknowledge-private-output", action="store_true",
                         help="Confirm this writes derived evidence under ignored data/real")
-    parser.add_argument("--validation-start-date", choices=["2024-07-01"],
+    parser.add_argument("--validation-start-date", choices=["2024-07-01", *(f"{y}-01-01" for y in range(2021, 2026))],
                         help="Optional fixed historical IC split with one embargoed signal day")
     args = parser.parse_args()
     if not args.acknowledge_private_output:

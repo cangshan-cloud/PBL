@@ -16,7 +16,7 @@ from statistics import fmean, median, pstdev
 from app.domain.portfolio_risk import portfolio_risk
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PriceRow:
     trade_date: date
     symbol: str
@@ -28,7 +28,7 @@ class PriceRow:
     industry: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Observation:
     trade_date: date
     symbol: str

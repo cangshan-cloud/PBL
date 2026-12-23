@@ -50,8 +50,9 @@ def verify(root: Path, artifact: Path, snapshot: Path):
     universe = plan["universe"] if plan else None
     days = [r["calendar_date"] for r in read_csv(root / "prices_source/trade_calendar.csv")
             if r["is_trading_day"] == "1"]
+    sample = result.get("sample", {})
     rosters = {d: {row["code"] for row in read_csv(root / "members_source/daily_rosters" / (d + ".csv"))}
-               for d in days if d.startswith("2024-")}
+               for d in days if sample.get("start_date", "2024-01-01") <= d <= sample.get("end_date", "2024-12-31")}
     prices = {path.stem.replace("_", "."): {row["date"]: row for row in read_csv(path)}
               for path in (root / "prices_source/symbols").glob("*.csv")}
     actual = {}
@@ -63,7 +64,19 @@ def verify(root: Path, artifact: Path, snapshot: Path):
                 raise ValueError("duplicate observation")
             daily[row["symbol"]] = row["forward_return"]
     excluded = set()
-    if result.get("neutralization"):
+    if result.get("historical_exposures", {}).get("schema") == "qlib_baostock_v2":
+        gaps = {}
+        for code in set.union(*rosters.values()):
+            values = {row["date"]: row["total_mv"] for row in read_csv(root / "fundamentals" / (code + ".csv"))}
+            for day, roster in rosters.items():
+                if code in roster and not values[day]:
+                    if prices[code][day]["tradestatus"] != "0":
+                        raise ValueError(f"missing valuation: {code}")
+                    gaps[day] = gaps.get(day, 0) + 1
+        expected = result["historical_exposures"]["excluded_by_date"]
+        if gaps != {d: n for d, n in expected.items() if d in rosters}:
+            raise ValueError("incorrect suspended counts")
+    elif result.get("neutralization"):
         for code in set.union(*rosters.values()):
             source = root / "exposures" / (code[3:] + "." + code[:2].upper() + ".json")
             payload = json.loads(source.read_bytes())

@@ -52,7 +52,7 @@ def _dataset_source_kind(dataset: DatasetVersion) -> str:
     report = dataset.quality_report or {}
     if dataset.dataset_key == "demo_daily" and report.get("source") == "bundled_demo":
         return "bundled_demo"
-    if dataset.dataset_key == "hs300_2024" and report.get("dataset_kind") == "hs300_bundle_v1":
+    if dataset.dataset_key in {"hs300_2024", "hs300_2020_2025"} and report.get("dataset_kind") == "hs300_bundle_v1":
         return "historical_bundle"
     return "imported_csv"
 
@@ -301,7 +301,7 @@ def _matched_ic_summary(
     for run, points in zip(selected, observation_maps):
         params = run.experiment.parameters
         # Neutralized artifacts already contain the final signal, including any residual Z-score.
-        composite = (params.get("mode") in {"composite", "historical_hs300_2024"}
+        composite = (params.get("mode") in {"composite", "historical_hs300_2024", "historical_hs300"}
                      or params.get("neutralization", "none") != "none")
         matched = evaluate(
             [points[key] for key in ordered_keys], int(params.get("groups", 5)),

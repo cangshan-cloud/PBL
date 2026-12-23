@@ -1,4 +1,4 @@
-"""Immutable 2024 CSI 300 price index and optional constituent weights."""
+"""Immutable CSI 300 price index and optional constituent weights."""
 import csv
 import hashlib
 import io

@@ -26,7 +26,7 @@ PRICE_FIELDS = (
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class HistoricalBar:
     close: float | None
     turnover: float | None
@@ -118,7 +118,9 @@ def load_historical_bundle(manifest_path: Path, expected_checksum: str | None = 
     hashes = verified["manifest"]["file_sha256"]
     calendar = _trading_days(_verified_csv_rows(root, "prices_source/trade_calendar.csv", hashes, CALENDAR_FIELDS))
     members: dict[date, set[str]] = {}
-    for day in (item for item in calendar if item.year == 2024):
+    manifest = verified["manifest"]
+    first, last = date.fromisoformat(manifest["research_start"]), date.fromisoformat(manifest["research_end"])
+    for day in (item for item in calendar if first <= item <= last):
         rows = _verified_csv_rows(root, f"members_source/daily_rosters/{day.isoformat()}.csv", hashes, ROSTER_FIELDS)
         members[day] = _roster_codes(rows, day)
     bars: dict[str, dict[date, HistoricalBar]] = {}

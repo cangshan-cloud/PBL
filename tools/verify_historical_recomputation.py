@@ -24,13 +24,14 @@ from app.domain.execution import simulate
 from app.schemas import ExecutionConfig
 from app.domain.walk_forward import historical_scores, add_historical_controls, summarize
 from app.domain.time_split import evaluate_time_split
+from app.services import multiyear
 from app.services.coverage import enrich_daily_coverage
 from tools.verify_reproducibility_export import load_verified_export
 
 
 def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
                      validation_start_date: str | None = None, rolling_params: dict | None = None, neutralization: str = "none",
-                     execution: dict | None = None) -> dict:
+                     execution: dict | None = None, years=None) -> dict:
     calendar, members, bars = load_historical_bundle(manifest_path, manifest_checksum)
     parameters = rolling_params or {"neutralization": neutralization}
     rows, report = [], None
@@ -38,7 +39,10 @@ def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
     industry_names = {}
     closes = {} if execution else None
     if parameters.get("neutralization", "none") != "none" or execution:
-        rows, report = load_exposures(manifest_path, manifest_checksum, members, closes=closes, industry_names=industry_names)
+        rows, report = load_exposures(manifest_path, manifest_checksum, members, closes=closes, industry_names=industry_names, bars=bars)
+    full_members = members
+    if years:
+        members, bars, rows = multiyear.select_period(members, bars, rows, closes, *years)
     components = {}
     audit = {}
     for key in FACTOR_WINDOWS:
@@ -59,7 +63,7 @@ def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
     add_historical_controls(result, controls, report, groups)
     if execution:
         result["historical_exposures"] = report
-        benchmark = load_benchmark(manifest_path, manifest_checksum, members) if execution.get("enhancement") else None
+        benchmark = load_benchmark(manifest_path, manifest_checksum, full_members) if execution.get("enhancement") else None
         result["execution"] = simulate(signals, days, bars, closes, execution, rows=rows, benchmark=benchmark, industry_names=industry_names)
     if validation_start_date and not rolling_params:
         result["time_split"] = evaluate_time_split(
@@ -72,6 +76,9 @@ def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
         "historical_bundle_id": manifest_path.parent.name,
         "interpretation": "conditional_research_not_executable_trading",
     }
+    if years:
+        result["sample"].update(start_date=f"{years[0]}-01-01", end_date=f"{years[1]}-12-31")
+        multiyear.annual_breakdown(result)
     return result
 
 
@@ -108,9 +115,15 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         "components": expected_components, "winsorize": True,
         "standardize": True, "mad_scale": 3.0, "transaction_cost_bps": 10.0,
     }
+    multi = manifest_path.parent.name.startswith(multiyear.KEY + "_")
+    limit = 116 if validation_start else 240
+    if multi:
+        start, end, limit = multiyear.period(parameters.get("start_year"), parameters.get("end_year"),
+                                             validation_start, bool(parameters.get("execution")))
+        expected_parameters.update(mode=multiyear.MODE, start_year=start, end_year=end)
     if rolling:
         window, step = parameters.get("training_window"), parameters.get("rebalance_interval")
-        if (type(window) is not int or not 20 <= window <= (116 if validation_start else 240)
+        if (type(window) is not int or not 20 <= window <= limit
                 or type(step) is not int or not 1 <= step <= 60):
             raise ValueError("unsupported historical rolling configuration")
         expected_parameters.update(weighting=method, training_window=window, rebalance_interval=step)
@@ -121,7 +134,7 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
     if parameters.get("neutralization") in ("industry", "size", "industry_size"):
         expected_parameters["neutralization"] = parameters["neutralization"]
     if validation_start is not None:
-        expected_parameters["validation_start_date"] = "2024-07-01"
+        expected_parameters["validation_start_date"] = validation_start if multi else "2024-07-01"
     if (task["status"] != "success" or task["dataset_version_id"] != dataset["id"] or
             type(groups) is not int or not 2 <= groups <= 10 or
             parameters != expected_parameters):
@@ -131,6 +144,8 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         config["execution"] = parameters["execution"]
     if not rolling and "neutralization" in parameters:
         config["neutralization"] = parameters["neutralization"]
+    if multi:
+        config["years"] = (start, end)
     result = recompute_result(manifest_path, dataset["checksum_sha256"], groups, validation_start, **config)
     saved = export["result"]
     if "portfolio_risk" not in saved:  # Snapshots produced before risk analysis was introduced.

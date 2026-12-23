@@ -451,7 +451,7 @@ def retry_task(task_id: str, user: User = Depends(require_roles(UserRole.ADMIN, 
     try:
         if parameters.get("mode") == "composite":
             run = create_composite_run(session, parameters, created_by_id=user.id)
-        elif parameters.get("mode") == "historical_hs300_2024":
+        elif parameters.get("mode") in {"historical_hs300_2024", "historical_hs300"}:
             run = create_historical_run(session, parameters, created_by_id=user.id)
         else:
             run = create_research_run(session, parameters, created_by_id=user.id)

@@ -112,7 +112,9 @@ class HistoricalResearchRequest(BaseModel):
     neutralization: Literal["none", "industry", "size", "industry_size"] = "none"
     dataset_version_id: str
     groups: int = Field(default=5, ge=2, le=10)
-    validation_start_date: Literal["2024-07-01"] | None = None
+    start_year: int | None = Field(default=None, ge=2020, le=2025, strict=True)
+    end_year: int | None = Field(default=None, ge=2020, le=2025, strict=True)
+    validation_start_date: Literal["2024-07-01", "2021-01-01", "2022-01-01", "2023-01-01", "2024-01-01", "2025-01-01"] | None = None
 
 
 class ComparisonRequest(BaseModel):

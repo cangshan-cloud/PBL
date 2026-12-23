@@ -44,6 +44,7 @@ export type ResearchConfigurationInput = {
   sampleStart: string;
   sampleEnd: string;
   validationStart: string;
+  historicalYears?: { start: number; end: number; validation: number };
   historicalSplitEnabled?: boolean;
   historicalNeutralization?: Neutralization;
   hasHistoricalExposures?: boolean;
@@ -65,11 +66,18 @@ export function validateResearchConfiguration(
     }
     const window = input.trainingWindow ?? 60, step = input.rebalanceInterval ?? 20;
     if (input.mode === "composite" && !input.standardize) return "滚动 IC 加权需要开启标准化";
-    const limit = input.mode === "historical" ? (input.historicalSplitEnabled ? 116 : 240) : 252;
+    const limit = input.mode === "historical" ? (input.historicalSplitEnabled && !input.historicalYears ? 116 : 240) : 252;
     if (!Number.isInteger(window) || window < 20 || window > limit) return "训练窗口须为 20～" + limit + " 天的整数";
     if (!Number.isInteger(step) || step < 1 || step > 60) return "权重更新间隔须为 1～60 天的整数";
   }
   if (input.mode === "historical") {
+    const years = input.historicalYears;
+    if (years) {
+      const valid = (value: number) => Number.isInteger(value) && value >= 2020 && value <= 2025;
+      if (!valid(years.start) || !valid(years.end) || years.start > years.end) return "请选择有序的研究年份";
+      if (input.historicalSplitEnabled && (!valid(years.validation) || years.validation <= years.start || years.validation > years.end))
+        return "验证年份须在研究首年之后且不超过结束年";
+    }
     if (input.execution) {
       if (!input.hasHistoricalExposures) return "交易回测需要行业市值增强包";
       if (input.execution.enhancement) {
@@ -82,7 +90,8 @@ export function validateResearchConfiguration(
         const value = input.execution[key];
         if (!Number.isInteger(value) || value < min || value > max) return label + "须为 " + min + "～" + max + " 的整数";
       }
-      if (input.weighting && input.weighting !== "equal" && !input.historicalSplitEnabled && input.trainingWindow === 240)
+      if (input.weighting && input.weighting !== "equal" && !input.historicalSplitEnabled && input.trainingWindow === 240
+          && (!years || (years.start === years.end && [2022, 2023, 2024].includes(years.start))))
         return "请将训练窗口缩短至 239 日以内，为下一交易日留出成交时间";
     }
     return input.historicalNeutralization && input.historicalNeutralization !== "none" && !input.hasHistoricalExposures
@@ -163,7 +172,8 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
         ...(input.execution && input.hasHistoricalExposures ? { execution: input.execution } : {}),
         ...(input.hasHistoricalExposures && input.historicalNeutralization && input.historicalNeutralization !== "none"
           ? { neutralization: input.historicalNeutralization } : {}),
-        ...(input.historicalSplitEnabled ? { validation_start_date: "2024-07-01" } : {}) }
+        ...(input.historicalYears ? {start_year: input.historicalYears.start, end_year: input.historicalYears.end} : {}),
+        ...(input.historicalSplitEnabled ? { validation_start_date: input.historicalYears ? input.historicalYears.validation + "-01-01" : "2024-07-01" } : {}) }
     : mode === "composite"
     ? { factors: [...input.compositeFactors], ...ordinary, ...weighting }
     : !input.factorId ? null

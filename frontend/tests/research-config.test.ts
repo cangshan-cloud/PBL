@@ -262,3 +262,16 @@ test("index enhancement validates caps and requires a benchmark snapshot", () =>
   assert.match(validateResearchConfiguration({...input,execution:{...execution,enhancement:{...enhancement,stock_cap_pct:0}}}) ?? "", /个股/);
   assert.match(validateResearchConfiguration({...input,execution:{...execution,enhancement:{...enhancement,industry_band_pct:-1}}}) ?? "", /行业/);
 });
+
+test("multi-year research controls use January cutoffs and preserve legacy behavior", () => {
+  const input = {...base, mode:"historical", weighting:"optimized", trainingWindow:240,
+    historicalSplitEnabled:true, historicalYears:{start:2020, end:2025, validation:2023}} as const;
+  assert.equal(validateResearchConfiguration(input), null);
+  const params = buildResearchConfiguration(input).parameters!;
+  assert.equal(params.start_year, 2020);
+  assert.equal(params.end_year, 2025);
+  assert.equal(params.validation_start_date, "2023-01-01");
+  assert.ok(validateResearchConfiguration({...input, historicalYears:{start:2023,end:2025,validation:2023}}));
+  assert.ok(validateResearchConfiguration({...input, historicalYears:{start:2024,end:2022,validation:2025}}));
+  assert.equal(buildResearchConfiguration({...input,historicalYears:undefined}).parameters?.validation_start_date, "2024-07-01");
+});

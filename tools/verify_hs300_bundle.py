@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 from build_hs300_bundle import RESEARCH_END, RESEARCH_START, SCHEMA_VERSION, sha256_file, validate_sources
@@ -12,6 +13,22 @@ from build_hs300_bundle import RESEARCH_END, RESEARCH_START, SCHEMA_VERSION, sha
 
 def verify_bundle(bundle_dir: Path) -> dict[str, object]:
     manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("schema_version") == 2:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+        from app.domain.historical_research import load_historical_bundle
+        from app.services.historical_bundle import verify_historical_bundle
+        from app.services.historical_exposures import load_exposures
+        from app.services.benchmark import load_benchmark
+        path = bundle_dir / "manifest.json"
+        checked = verify_historical_bundle(path)
+        checksum = checked["checksum"]
+        _, members, bars = load_historical_bundle(path, checksum)
+        _, coverage = load_exposures(path, checksum, members, bars=bars)
+        load_benchmark(path, checksum, members)
+        return dict(bundle_id=bundle_dir.name, verified_files=checked["verified_files"],
+                    member_trading_days=len(members), member_rows=coverage["member_rows"],
+                    price_symbols=len(bars), price_rows=sum(map(len, bars.values())),
+                    matched_rows=coverage["matched_rows"])
     if manifest.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("unsupported bundle schema version")
     if (manifest.get("research_start"), manifest.get("research_end")) != (RESEARCH_START, RESEARCH_END):
