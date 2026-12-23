@@ -88,3 +88,31 @@ class ScreeningTests(TestCase):
         self.assertIsNone(pe["delta_ic"])
         self.assertEqual(pb["delta_ic"],0)
         self.assertAlmostEqual(pb["full_bp"],200)
+
+    def test_rolling_screen_refits_only_after_embargo_and_verifies(self):
+        from tools.verify_research_result_consistency import _verify_dynamic
+        days = [date(2024,11,1)+timedelta(days=i) for i in range(68)]
+        params = dict(factor_set="custom", factors=["roe","pb"], inverted_factors=["pb"],
+                      weighting="rolling_screen", validation_start_date=str(days[61]), groups=2,
+                      screening=ScreeningConfig().model_dump(), training_window=60,
+                      rebalance_interval=2, transaction_cost_bps=10.)
+        def run(flip):
+            raw = {k:[Observation(d, str(i), i*scale, i*.01*(-1 if flip and d>=days[60] else 1))
+                      for d in days[:-1] for i in range(5)] for k,scale in [("roe",1),("pb",-1)]}
+            return historical_scores(raw, days, dict.fromkeys(days[:-1], set("01234")), params, [])[3]
+        plan, changed = run(False),run(True)
+        folds = plan["folds"]
+        self.assertEqual(folds[0],changed["folds"][0])
+        self.assertNotEqual(folds[1]["mean_ic"],changed["folds"][1]["mean_ic"])
+        self.assertEqual(folds[0]["weights"],{"roe":1.,"pb":0.})
+        self.assertEqual(folds[1]["selection"]["entered"],[])
+        train = list(map(str, days[:60]))
+        _verify_dynamic(plan,params,train,0,60)
+        folds[0]["weights"]["roe"] = .1
+        with self.assertRaises(ValueError):
+            _verify_dynamic(plan,params,train,0,60)
+        params["screening"]["min_abs_rank_ic"] = 1
+        fallback = run(True)["folds"][1]
+        self.assertTrue(fallback["selection"]["fallback"])
+        self.assertEqual(fallback["weights"],{"roe":.5,"pb":.5})
+        self.assertEqual(fallback["selection"]["exited"],["roe"])

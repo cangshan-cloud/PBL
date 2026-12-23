@@ -2,12 +2,14 @@ import { weightingNames, type Weighting } from "./research-config";
 import { saveBlobAsFile } from "./blob-download";
 
 type Fold = {
+  selection?: {selected:string[]; inverted:string[]; entered:string[]; exited:string[]; fallback:boolean;
+    factors:{key:string;reason:string;train_days:number;peer:string|null;correlation:number|null}[]};
   train_start: string; train_end: string; embargo: string; valid_days: number;
   test_start: string; test_end: string; test_days: number; valid_ic_days: number;
   icir?: Record<string, number | null>; icir_weights?: Record<string, number>;
   holding_turnover?: Record<string, number>; holding_transitions?: number;
   redundancy?: Record<string, number>; weight_turnover?: number | null;
-  weights: Record<string, number>; mean_ic: Record<string, number>;
+  weights: Record<string, number>; mean_ic: Record<string, number|null>;
   ic_mean: number | null; rank_ic_mean: number | null;
 };
 type Metrics = { ic: number | null; rank_ic: number | null };
@@ -30,12 +32,16 @@ function exportFolds(id: string, plan: RollingPlan) {
   const {folds, optimization: config} = plan;
   const rows = [["run_id","train_start","train_end","valid_training_days","embargo","test_start","test_end",
     "test_days","valid_ic_days","factor","training_ic_mean","weight","oos_ic","oos_rank_ic",
-    "method","training_icir","icir_weight","mean_abs_correlation","factor_turnover","max_weight","correlation_penalty","turnover_penalty","holding_penalty","training_holding_turnover","training_transitions"].join(",")];
+    "method","training_icir","icir_weight","mean_abs_correlation","factor_turnover","max_weight","correlation_penalty","turnover_penalty","holding_penalty","training_holding_turnover","training_transitions",
+    ...(plan.weighting==="rolling_screen" ? ["rank_ic_mean","valid_rank_days","decision","peer","correlation","direction","fallback","entered","exited"] : [])].join(",")];
   for (const f of folds) {
     for (const [key, weight] of Object.entries(f.weights)) {
+      const sel=f.selection, decision=sel?.factors.find(x=>x.key===key);
       rows.push([id,f.train_start,f.train_end,f.valid_days,f.embargo,f.test_start,f.test_end,
-        f.test_days,f.valid_ic_days,key,f.mean_ic[key],weight,f.ic_mean,f.rank_ic_mean,plan.weighting ?? "rolling_ic",
-        f.icir?.[key],f.icir_weights?.[key],f.redundancy?.[key],f.weight_turnover,config?.max_weight,config?.correlation_penalty,config?.turnover_penalty,config?.holding_penalty,f.holding_turnover?.[key],f.holding_transitions].join(","));
+        f.test_days,f.valid_ic_days,key,sel ? "" : f.mean_ic[key],weight,f.ic_mean,f.rank_ic_mean,plan.weighting ?? "rolling_ic",
+        f.icir?.[key],f.icir_weights?.[key],f.redundancy?.[key],f.weight_turnover,config?.max_weight,config?.correlation_penalty,config?.turnover_penalty,config?.holding_penalty,f.holding_turnover?.[key],f.holding_transitions,
+        ...(sel ? [f.mean_ic[key],decision?.train_days,decision?.reason,decision?.peer,decision?.correlation,
+          sel.selected.includes(key) ? (sel.inverted.includes(key)?"反向":"正向") : "",sel.fallback,sel.entered.includes(key),sel.exited.includes(key)] : [])].join(","));
     }
   }
   saveBlobAsFile(new Blob([rows.join("\r\n")], {type:"text/csv;charset=utf-8"}), "rolling-ic-" + id + ".csv");
@@ -53,6 +59,16 @@ export function RollingPanel({plan, runId, factorName, net}: {
     <div className="section-title"><div><p className="eyebrow">WALK FORWARD</p>
       <h2>滚动样本外验证 · {folds.length} 段</h2></div>
       <button className="secondary" onClick={() => exportFolds(runId, plan)}>导出分段权重 CSV</button></div>
+    {plan.weighting==="rolling_screen" && <>
+      <h3>滚动动态筛选 · {folds.filter(f=>f.selection?.fallback).length} 段回退</h3>
+      <p>每段按训练期 Rank IC 决定方向，入选因子等权。未入选权重为零，无入选时按原始方向全量等权。下表权重相对输入方向，训练有效日为全项共同有效日。</p>
+      <div className="rolling-scroll"><table><thead><tr><th>生效日</th><th>实际方向与入选项</th><th>新增</th><th>退出</th><th>权重调整</th></tr></thead>
+        <tbody>{folds.map(f=>{
+          const s=f.selection!;
+          return <tr key={f.test_start}><td>{f.test_start}</td><td>{s.fallback?"全量等权回退":s.selected.map(k=>(s.inverted.includes(k)?"−":"+")+factorName(k)).join("、")}</td>
+            <td>{s.entered.map(k=>factorName(k)).join("、")||"—"}</td><td>{s.exited.map(k=>factorName(k)).join("、")||"—"}</td><td>{pct(f.weight_turnover)}</td></tr>;
+        })}</tbody></table></div>
+    </>}
     {plan.universe && <details className="roster-changes">
       <summary>沪深 300 动态股票池 · 研究期间 {plan.universe.roster_days} 日 · {plan.universe.unique_members} 只证券 · {plan.universe.changes.length} 次名单变化</summary>
       <p>研究期间候选 {plan.universe.candidate_count.toLocaleString()} 条，样本外有有效收益的证券共 {plan.universe.oos_members} 只。以当日历史名单为准，首日不计为调入。</p>
@@ -82,11 +98,11 @@ export function RollingPanel({plan, runId, factorName, net}: {
     </div>
     <div className="rolling-scroll" tabIndex={0}><table>
       <thead><tr><th>训练期 · 有效日</th><th>隔离日</th><th>样本外 · 有效 IC 日</th>
-        <th>成分 · 训练 IC / 权重</th>{plan.strategies && <th>ICIR / 原始权重 / 平均绝对相关 / 训练换手</th>}<th>样本外 IC</th><th>Rank IC</th></tr></thead>
+        <th>成分 · 训练 {plan.weighting==="rolling_screen"?"Rank IC":"IC"} / 权重</th>{plan.strategies && <th>ICIR / 原始权重 / 平均绝对相关 / 训练换手</th>}<th>样本外 IC</th><th>Rank IC</th></tr></thead>
       <tbody>{folds.map(f => <tr key={f.test_start}>
         <td>{f.train_start} 至 {f.train_end}<br/>{f.valid_days} / {plan.training_window}{plan.strategies && <div>权重调整 {pct(f.weight_turnover)}</div>}</td>
         <td>{f.embargo}</td><td>{f.test_start} 至 {f.test_end}<br/>{f.valid_ic_days} / {f.test_days}</td>
-        <td>{Object.entries(f.weights).map(([k,w]) => <div key={k}>{factorName(k)} · {fmt(f.mean_ic[k])} / <b>{(100*w).toFixed(2)}%</b></div>)}</td>
+        <td>{Object.entries(f.weights).map(([k,w]) => <div key={k}>{factorName(k)} · {fmt(f.mean_ic[k])} / <b>{(100*w).toFixed(2)}%</b> {f.selection?.factors.find(x=>x.key===k)?.reason}</div>)}</td>
         {plan.strategies && <td>{Object.keys(f.weights).map(k => <div key={k}>{fmt(f.icir?.[k] ?? null)} / {pct(f.icir_weights?.[k])} / {fmt(f.redundancy?.[k] ?? null)} / {pct(f.holding_turnover?.[k])}</div>)}</td>}
         <td>{fmt(f.ic_mean)}</td><td>{fmt(f.rank_ic_mean)}</td></tr>)}</tbody>
     </table></div>

@@ -119,7 +119,7 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
     parameters = task["parameters"]
     groups = parameters["groups"]
     method = parameters.get("weighting")
-    rolling = method in ("rolling_ic", "rolling_icir", "optimized")
+    rolling = method in ("rolling_ic", "rolling_icir", "optimized", "rolling_screen")
     choice = parameters.get("factor_set", "price")
     if choice == "custom":
         windows, inverted = custom_selection(parameters.get("factors"), parameters.get("inverted_factors"))
@@ -165,6 +165,8 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         expected_parameters["validation_start_date"] = validation_start if multi else "2024-07-01"
     if "screening" in parameters and choice == "custom" and len(windows) > 1 and validation_start:
         expected_parameters["screening"] = ScreeningConfig.model_validate(parameters["screening"]).model_dump()
+    if method == "rolling_screen" and ("screening" not in expected_parameters or window < 60):
+        raise ValueError("invalid rolling screening configuration")
     if (task["status"] != "success" or task["dataset_version_id"] != dataset["id"] or
             type(groups) is not int or not 2 <= groups <= 10 or
             parameters != expected_parameters):

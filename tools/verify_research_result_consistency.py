@@ -249,10 +249,64 @@ def _verify_icir(plan, params, train, index, means, keys):
         raise ValueError("optimized weights do not satisfy constrained minimum")
 
 
+def _verify_dynamic(plan, params, train, index, valid):
+    fold = plan["folds"][index]
+    sel, keys = fold["selection"], params["factors"]
+    config, minimum = params["screening"], max(60, math.ceil(.8 * len(train)))
+    correlations = plan["training_rank_correlations"]
+    if (len(train) < 60 or valid != fold["valid_days"] or sel["minimum_days"] != minimum
+            or set(correlations) != set(plan["training_ic"])):
+        raise ValueError("screening: invalid rolling history")
+    histories = {k: [x for d in train if (x := plan["training_ic"][d][k]) is not None] for k in keys}
+    means = {k: fmean(v) if v else None for k,v in histories.items()}
+    pair_index = {frozenset(pair):i for i,pair in enumerate(combinations(keys,2))}
+    ordered = sorted(keys, key=lambda k:-abs(means[k] or 0))
+    if [item["key"] for item in sel["factors"]] != ordered:
+        raise ValueError("screening: rolling priority mismatch")
+    picks = []
+    for item in sel["factors"]:
+        k = item["key"]
+        _optional_close(fold["mean_ic"][k], means[k], "screening.mean")
+        _optional_close(item["rank_ic"], means[k], "screening.rank")
+        reason, peer, peak = "入选", None, None
+        if len(histories[k]) < minimum:
+            reason = "有效日不足"
+        elif not means[k] or abs(means[k]) < config["min_abs_rank_ic"]:
+            reason = "信号偏弱"
+        else:
+            for other in picks:
+                column = pair_index[frozenset((k,other))]
+                rho = [x for d in train if (x := correlations[d][column]) is not None]
+                if len(rho) < minimum:
+                    reason, peer, peak = "共同日不足", other, None
+                    break
+                if peak is None or fmean(rho) > peak:
+                    peak, peer = fmean(rho), other
+            if peak is not None and peak > config["max_correlation"]:
+                reason = "相关性过高"
+        if reason == "入选":
+            picks.append(k)
+        _optional_close(item["correlation"], peak, "screening.correlation")
+        if (item["reason"],item["peer"],item["train_days"]) != (reason,peer,len(histories[k])):
+            raise ValueError("screening: rolling decision mismatch")
+    prior = plan["folds"][index-1] if index else None
+    previous = prior["selection"]["selected"] if prior else []
+    inversions = [k for k in picks if (means[k] < 0) != (k in params["inverted_factors"])]
+    if (sel["selected"] != picks or sel["inverted"] != inversions or sel["fallback"] != (not picks)
+            or sel["entered"] != [k for k in picks if k not in previous]
+            or sel["exited"] != [k for k in previous if k not in picks]):
+        raise ValueError("screening: inconsistent rolling membership")
+    for k in keys:
+        expected = (math.copysign(1,means[k])/len(picks) if k in picks else 0) if picks else 1/len(keys)
+        _close(fold["weights"][k], expected, "screening.weight")
+    turnover = sum(abs(fold["weights"][k]-prior["weights"][k]) for k in keys)/2 if prior else None
+    _optional_close(fold["weight_turnover"], turnover, "screening.turnover")
+
+
 def verify_rolling_consistency(result: dict, params: dict) -> dict[str, int]:
     """Rebuild each fit from saved component ICs without invoking the engine."""
     plan = result.get("walk_forward")
-    if not isinstance(plan, dict) or params.get("weighting") not in ("rolling_ic", "rolling_icir", "optimized") or "time_split" in result:
+    if not isinstance(plan, dict) or params.get("weighting") not in ("rolling_ic", "rolling_icir", "optimized", "rolling_screen") or "time_split" in result:
         raise ValueError("rolling_ic: inconsistent validation mode")
     if params["weighting"] != plan.get("weighting", "rolling_ic"):
         raise ValueError("rolling weight method mismatch")
@@ -286,18 +340,21 @@ def verify_rolling_consistency(result: dict, params: dict) -> dict[str, int]:
         if set(fold["weights"]) != set(keys) or set(fold["mean_ic"]) != set(keys):
             raise ValueError("rolling_ic: inconsistent components")
         valid = [history[d] for d in train if all(history[d][k] is not None for k in keys)]
-        if len(valid) < math.ceil(window * .8) or len(valid) != fold["valid_days"]:
-            raise ValueError("rolling_ic: insufficient or incorrect training coverage")
-        means = {k: fmean(_number(r[k], "training IC") for r in valid) for k in keys}
-        norm = sum(map(abs, means.values()))
-        if norm <= 1e-12:
-            raise ValueError("rolling_ic: zero norm")
-        for k in keys:
-            _close(fold["mean_ic"][k], means[k], "rolling_ic.mean")
-            ic_weights = fold["weights"] if params["weighting"] == "rolling_ic" else fold["ic_weights"]
-            _close(ic_weights[k], means[k] / norm, "rolling_ic.weight")
-        if params["weighting"] != "rolling_ic":
-            _verify_icir(plan, params, train, index, means, keys)
+        if params["weighting"] == "rolling_screen":
+            _verify_dynamic(plan, params, train, index, len(valid))
+        else:
+            if len(valid) < math.ceil(window * .8) or len(valid) != fold["valid_days"]:
+                raise ValueError("rolling_ic: insufficient or incorrect training coverage")
+            means = {k: fmean(_number(r[k], "training IC") for r in valid) for k in keys}
+            norm = sum(map(abs, means.values()))
+            if norm <= 1e-12:
+                raise ValueError("rolling_ic: zero norm")
+            for k in keys:
+                _close(fold["mean_ic"][k], means[k], "rolling_ic.mean")
+                ic_weights = fold["weights"] if params["weighting"] == "rolling_ic" else fold["ic_weights"]
+                _close(ic_weights[k], means[k] / norm, "rolling_ic.weight")
+            if params["weighting"] != "rolling_ic":
+                _verify_icir(plan, params, train, index, means, keys)
         for metric in ("ic", "rank_ic"):
             values = [daily[d][metric] for d in test if d in daily and daily[d][metric] is not None]
             if len(values) != fold["valid_" + metric + "_days"]:
@@ -702,7 +759,7 @@ def verify_result_consistency(bundle_path: Path, *, require_v2: bool = False) ->
     if (parameters or {}).get("mode") == "historical_hs300":
         summary.update(verify_annual(result))
     declared_cutoff = parameters.get("validation_start_date") if isinstance(parameters, dict) else None
-    if "walk_forward" in result or (parameters or {}).get("weighting") in ("rolling_ic", "rolling_icir", "optimized"):
+    if "walk_forward" in result or (parameters or {}).get("weighting") in ("rolling_ic", "rolling_icir", "optimized", "rolling_screen"):
         summary.update(verify_rolling_consistency(result, parameters or {}))
     elif "time_split" in result:
         if not isinstance(result["time_split"], dict) or declared_cutoff != result["time_split"].get("validation_start_date"):

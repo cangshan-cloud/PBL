@@ -9,26 +9,33 @@ from app.domain.neutralization import prepare_signal
 from app.domain.research import _rank, pearson
 
 
-def _select(indexed, by_day, train, params):
+def rank_history(indexed, by_day, train, groups, cache):
+    """Cache only daily statistics. Overlapping windows never share fitted decisions."""
     keys = list(indexed)
-    config = params["screening"]
-    history = {k: [] for k in keys}
-    pairs = {p: [] for p in combinations(keys, 2)}
     first = indexed[keys[0]]
     for day in train:
+        if day in cache:
+            continue
         sample = [s for s in by_day[day] if isfinite(first[s].forward_return)]
-        if len(sample) < params["groups"]:
+        if len(sample) < groups:
+            cache[day] = (dict.fromkeys(keys), {})
             continue
         returns = _rank([first[s].forward_return for s in sample])
         ranks = {k: _rank([indexed[k][s].factor for s in sample]) for k in keys}
-        for k in keys:
-            value = pearson(ranks[k], returns)
-            if value is not None:
-                history[k].append(value)
-        for (a, b), values in pairs.items():
-            rho = pearson(ranks[a], ranks[b])
-            if rho is not None:
-                values.append(abs(rho))
+        ic = {k: pearson(ranks[k], returns) for k in keys}
+        correlations = {(a,b): abs(rho) for a,b in combinations(keys, 2)
+                        if (rho := pearson(ranks[a], ranks[b])) is not None}
+        cache[day] = ic, correlations
+
+
+def _select(indexed, by_day, train, params, cache=None):
+    keys = list(indexed)
+    config = params["screening"]
+    if cache is None:
+        cache = {}
+    rank_history(indexed, by_day, train, params["groups"], cache)
+    history = {k: [v for day in train if (v := cache[day][0][k]) is not None] for k in keys}
+    pairs = {p: [cache[d][1][p] for d in train if p in cache[d][1]] for p in combinations(keys, 2)}
 
     minimum = max(60, ceil(.8 * len(train)))
     metrics = {k: fmean(v) if v else None for k, v in history.items()}
@@ -59,6 +66,23 @@ def _select(indexed, by_day, train, params):
         details.append(dict(key=k, train_days=len(history[k]), rank_ic=ic, reason=reason,
                             peer=peer, correlation=peak))
     return selected, inversions, details, minimum
+
+
+def dynamic_fit(indexed, by_day, train, params, cache, previous):
+    selected, inverted, details, minimum = _select(indexed, by_day, train, params, cache)
+    # Weights operate on already oriented components. Fall back to the declared
+    # baseline instead of fabricating a winner when every signal fails.
+    weights = dict.fromkeys(indexed, 0. if selected else 1 / len(indexed))
+    for key in selected:
+        reverse = (key in inverted) != (key in params["inverted_factors"])
+        weights[key] = (-1 if reverse else 1) / len(selected)
+    prior = previous["selection"]["selected"] if previous else []
+    selection = dict(selected=selected, inverted=inverted, factors=details, minimum_days=minimum,
+                     entered=[k for k in selected if k not in prior],
+                     exited=[k for k in prior if k not in selected], fallback=not selected)
+    return dict(weights=weights, selection=selection, mean_ic={x["key"]:x["rank_ic"] for x in details},
+                valid_days=sum(all(v is not None for v in cache[d][0].values()) for d in train),
+                weight_turnover=sum(abs(w-previous["weights"][k]) for k,w in weights.items())/2 if previous else None)
 
 
 def _metrics(items, groups):
@@ -114,6 +138,9 @@ def analyze(indexed, common, dates, rows, params, scores, folds=None):
         variants = {k: {j: w for j, w in weights.items() if j != k} for k in keys}
         variants["shortlist"] = recommendation
         for name, w in variants.items():
+            if params.get("weighting") == "rolling_screen" and name != "shortlist" and weights[name] == 0:
+                comparisons[name].append((baseline, baseline))
+                continue
             norm = sum(map(abs, w.values()))
             if not norm:
                 continue

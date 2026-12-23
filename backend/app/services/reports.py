@@ -98,6 +98,10 @@ def _rolling_table(plan):
                   f"<ul>{changes}</ul>")
     strategy_table = ""
     rule = "成分日 IC 均值除以各均值绝对值之和，保留正负号。"
+    dynamic = plan.get("weighting") == "rolling_screen"
+    if dynamic:
+        rule = ("日 Rank IC 筛选并定向等权。无入选时回退到全因子原方向等权。"
+                "下表权重相对输入方向，训练有效日为全项共同有效日，各项单独判定覆盖。")
     if plan.get("strategies"):
         rule = "各成分日均 IC 除以总体标准差得到 ICIR，再按绝对值之和归一化。零波动因子不参与。"
         cfg = plan.get("optimization")
@@ -121,6 +125,16 @@ def _rolling_table(plan):
     for fold in plan["folds"]:
         weights = "<br>".join(f"{html.escape(k)} {_fmt(fold['mean_ic'][k])} / {_fmt(w, True)}"
                               for k, w in fold["weights"].items())
+        if dynamic:
+            selection = fold["selection"]
+            weights = ("全量等权回退" if selection["fallback"] else
+                       "入选 " + html.escape("、".join(selection["selected"])))
+            weights += "<br>新增 " + html.escape("、".join(selection["entered"]) or "无")
+            weights += "，退出 " + html.escape("、".join(selection["exited"]) or "无")
+            for item in selection["factors"]:
+                k = item["key"]
+                weights += (f"<br>{html.escape(k)} {_fmt(item['rank_ic'])} / {_fmt(fold['weights'][k], True)}"
+                            f" {html.escape(item['reason'])}")
         if fold.get("icir"):
             weights += f"<br>权重调整 {_fmt(fold['weight_turnover'], True)}"
         rows.append(f"<tr><td>{fold['train_start']} 至 {fold['train_end']}<br>有效 {fold['valid_days']} 日</td>"
@@ -279,7 +293,9 @@ def _screening_section(result):
 <td>{m['days']}</td><td>{_fmt(m['full_ic'])}</td><td>{_fmt(m['variant_ic'])}</td>
 <td>{_fmt(m['delta_ic'])}</td><td>{_fmt(m['delta_bp'])}</td></tr>""")
     s = data["shortlist"]
-    return f"""<h2>智能因子筛选与边际贡献</h2>
+    note = ("<p>原组合为滚动动态筛选，以下固定候选仅用于对照。剔除未持有项的日期计零贡献。</p>"
+            if (result.get("walk_forward") or {}).get("weighting") == "rolling_screen" else "")
+    return f"""<h2>智能因子筛选与边际贡献</h2>{note}
 <p>训练 {data['train_start']} 至 {data['train_end']}，隔离 {data['embargo']}，验证 {data['test_start']} 至 {data['test_end']}。</p>
 <p>按中性化前单项日 Rank IC 均值绝对值降序，至少 {data['minimum_days']} 个有效日，非零且达到 {data['min_abs_rank_ic']}。
 与已选项日秩相关绝对值均值不超过 {data['max_correlation']}。按训练符号定向，冻结等权候选为 {picks}。</p>

@@ -1,4 +1,4 @@
-export const weightingNames = {equal:"等权", rolling_ic:"滚动 IC 加权", rolling_icir:"滚动 ICIR", optimized:"ICIR 约束优化"} as const;
+export const weightingNames = {equal:"等权", rolling_ic:"滚动 IC 加权", rolling_icir:"滚动 ICIR", optimized:"ICIR 约束优化", rolling_screen:"滚动动态筛选"} as const;
 export type Weighting = keyof typeof weightingNames;
 export type ResearchMode = "single" | "composite" | "historical";
 export const controlNames = { none: "不做中性化", industry: "行业中性化", size: "市值中性化", industry_size: "行业与市值联合中性化" } as const;
@@ -68,6 +68,8 @@ export function validateResearchConfiguration(
   if (!Number.isInteger(input.groups) || input.groups < 2 || input.groups > 10) return "分组数量须为 2～10 的整数";
   const custom = input.mode === "historical" && input.historicalFactorSet === "custom";
   const chosen = input.historicalFactors ?? [];
+  if (input.weighting === "rolling_screen" && (!input.screening || (input.trainingWindow ?? 60) < 60))
+    return "滚动筛选需要启用跨年自选筛选，训练窗口至少 60 日";
   if (input.screening) {
     if (!custom || !input.historicalYears || !input.historicalSplitEnabled || chosen.length < 2)
       return "筛选需要跨年验证和至少两个自选因子";

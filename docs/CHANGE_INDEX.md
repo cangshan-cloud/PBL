@@ -8,6 +8,7 @@
 
 | ID | 日期 | 类型／状态 | 内容 | 记录 | 对应位置 |
 | --- | --- | --- | --- | --- | --- |
+| CHG-20261223-010 | 2026-12-23 | feature / verified on Mac | 滚动动态因子筛选与逐段复算 | [记录](changes/2026-12-23-010-dynamic-screen.md) | backend/app/domain/screening.py、frontend/src/rolling-panel.tsx、四模块验收 |
 | CHG-20261223-009 | 2026-12-23 | feature / verified on Mac | 训练期因子筛选、样本外逐项剔除和候选对照 | [记录](changes/2026-12-23-009-screening.md) | backend/app/domain/screening.py、frontend/src/ScreeningPanel.tsx、四模块验收 |
 | CHG-20261223-008 | 2026-12-23 | feature / verified on Mac | 量价与基本面八因子自由组合、方向控制与跨环境复算 | [记录](changes/2026-12-23-008-mixed.md) | backend/app/domain/historical_research.py、frontend/src/main.tsx、四模块验收 |
 | CHG-20261223-007 | 2026-12-23 | feature / verified on Mac | 公告日财报、PE、PB、ROE 与归母净利润同比单项及组合研究 | [记录](changes/2026-12-23-007-financial.md) | backend/app/domain/financial.py、tools/build_hs300_financial.py、工作台与四模块验收 |

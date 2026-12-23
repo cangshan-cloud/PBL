@@ -5,7 +5,7 @@ from itertools import combinations
 from math import ceil, isfinite, isnan
 from statistics import fmean
 
-from app.domain.screening import analyze
+from app.domain.screening import analyze, dynamic_fit
 from app.domain.weight_optimizer import fit_icir, options, training_turnover
 from app.domain.composite import combine_factor_observations
 from app.domain.neutralization import paired_summary, prepare_signal
@@ -66,6 +66,8 @@ def walk_forward(components, rows, positions, params, *, signals=None):
     if first < window + 1 or first >= len(days):
         raise ValueError(f"历史不足，需在首个样本外信号前保留 {window} 个训练日和 1 个隔离日，并提供次日行情")
     method = params.get("weighting", "rolling_ic")
+    dynamic = method == "rolling_screen"
+    rank_cache = {}
     config = options(params, len(keys)) if method == "optimized" else None
     enhanced = method in ("rolling_icir", "optimized")
     history, folds, weighted, equal = {}, [], [], []
@@ -76,32 +78,36 @@ def walk_forward(components, rows, positions, params, *, signals=None):
         alternatives["icir_weights"] = []
     for i in range(first, len(days), step):
         train, test = days[i-window-1:i-1], days[i:i+step]
-        for day in train:
-            if day in history:
-                continue
-            sample = [s for s in by_day[day] if isfinite(indexed[keys[0]][s].forward_return)]
-            returns = [indexed[keys[0]][s].forward_return for s in sample]
-            history[day] = {k: pearson([indexed[k][s].factor for s in sample], returns)
-                            if len(sample) >= 2 else None for k in keys}
-            if config and all(v is not None for v in history[day].values()):
-                cross = {k: [indexed[k][s].factor for s in sample] for k in keys}
-                pair_history[day] = {(a, b): abs(pearson(cross[a], cross[b])) for a, b in combinations(keys, 2)}
-                groups = params["groups"]
-                if config["holding_penalty"] and len(sample) >= groups:
-                    holdings[day] = {}
-                    for k in keys:
-                        ordered = sorted(sample, key=lambda s: (indexed[k][s].factor, s[1]))
-                        holdings[day][k] = ({s[1] for s in ordered[:ceil(len(sample)/groups)]},
-                                            {s[1] for s in ordered[-(len(sample)//groups):]})
-        fit = fit_weights(train, history, keys)
-        if config and config["holding_penalty"]:
-            fit.update(training_turnover(train, holdings, keys))
-        if enhanced:
-            valid = [d for d in train if all(v is not None for v in history[d].values())]
-            correlations = {p: fmean(pair_history[d][p] for d in valid)
-                            for p in combinations(keys, 2)} if config else {}
-            fit_icir(fit, [history[d] for d in valid], keys, folds[-1]["weights"] if folds else None,
-                     config, correlations)
+        if dynamic:
+            fit = dynamic_fit(indexed, by_day, train, params, rank_cache, folds[-1] if folds else None)
+            history.update({d: rank_cache[d][0] for d in train})
+        else:
+            for day in train:
+                if day in history:
+                    continue
+                sample = [s for s in by_day[day] if isfinite(indexed[keys[0]][s].forward_return)]
+                returns = [indexed[keys[0]][s].forward_return for s in sample]
+                history[day] = {k: pearson([indexed[k][s].factor for s in sample], returns)
+                                if len(sample) >= 2 else None for k in keys}
+                if config and all(v is not None for v in history[day].values()):
+                    cross = {k: [indexed[k][s].factor for s in sample] for k in keys}
+                    pair_history[day] = {(a, b): abs(pearson(cross[a], cross[b])) for a, b in combinations(keys, 2)}
+                    groups = params["groups"]
+                    if config["holding_penalty"] and len(sample) >= groups:
+                        holdings[day] = {}
+                        for k in keys:
+                            ordered = sorted(sample, key=lambda s: (indexed[k][s].factor, s[1]))
+                            holdings[day][k] = ({s[1] for s in ordered[:ceil(len(sample)/groups)]},
+                                                {s[1] for s in ordered[-(len(sample)//groups):]})
+            fit = fit_weights(train, history, keys)
+            if config and config["holding_penalty"]:
+                fit.update(training_turnover(train, holdings, keys))
+            if enhanced:
+                valid = [d for d in train if all(v is not None for v in history[d].values())]
+                correlations = {p: fmean(pair_history[d][p] for d in valid)
+                                for p in combinations(keys, 2)} if config else {}
+                fit_icir(fit, [history[d] for d in valid], keys, folds[-1]["weights"] if folds else None,
+                         config, correlations)
         folds.append({"train_start": str(train[0]), "train_end": str(train[-1]),
                       "embargo": str(days[i-1]), "test_start": str(test[0]),
                       "test_end": str(test[-1]), "test_days": len(test), **fit})
@@ -135,6 +141,10 @@ def walk_forward(components, rows, positions, params, *, signals=None):
     plan = {"training_window": window, "rebalance_interval": step, "folds": folds,
             "training_ic": {str(day): values for day, values in history.items()},
             "excluded_labels": len(scores) - diag["common_coverage"]}
+    if dynamic:
+        plan.update(weighting=method, training_rank_correlations={
+            str(d): [pairs.get(pair) for pair in combinations(keys, 2)]
+            for d, (_, pairs) in rank_cache.items()})
     if enhanced:
         plan.update(weighting=method, optimization=config)
         if config:

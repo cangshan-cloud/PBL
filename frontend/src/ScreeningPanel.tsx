@@ -28,11 +28,12 @@ function download(data:Screening) {
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 
-export function ScreeningPanel({data,apply}:{data:Screening; apply?:(s:Screening)=>void}) {
+export function ScreeningPanel({data,apply,dynamic}:{dynamic?:boolean; data:Screening; apply?:(s:Screening)=>void}) {
   const s = data.shortlist;
   const names = data.selected.map(k=>(data.inverted.includes(k)?"反向":"正向")+mixedNames[k]);
   return <section className="mix-panel screening-results">
     <h3>智能因子筛选与边际贡献</h3>
+    {dynamic && <p>原组合使用逐段筛选的实际权重。下列候选仅在首次验证前筛选一次，填入将切换为固定组合。未持有某项的日期按零贡献计算。</p>}
     <p>训练 {data.train_start} 至 {data.train_end} · 隔离 {data.embargo} · 验证 {data.test_start} 至 {data.test_end}</p>
     <p>中性化前按单项 |平均 Rank IC| 从高到低筛选，至少 {data.minimum_days} 个有效日，强度非零且 ≥ {data.min_abs_rank_ic}。
       与已选项的日均绝对秩相关须 ≤ {data.max_correlation}。候选方向由训练期确定。</p>

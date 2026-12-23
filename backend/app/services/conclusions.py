@@ -75,6 +75,10 @@ def build_run_conclusion(run: Run, result: dict | None = None) -> dict:
             limitations.append("可分组日期少于 60 日，年化风险估计容易受短期波动影响。")
     if result.get("walk_forward"):
         plan = result["walk_forward"]
+        if plan.get("weighting") == "rolling_screen":
+            counts = [len(f["selection"]["selected"]) for f in plan["folds"]]
+            evidence.append(f"滚动筛选每段入选 {min(counts)} 至 {max(counts)} 项，"
+                            f"{counts.count(0)} 段因无入选项回退到全量等权。下方固定候选仅作对照。")
         evidence.insert(0, f"仅统计 {len(plan['folds'])} 段滚动样本外信号，训练窗 {plan['training_window']} 日。")
         limitations.append("已实现的验证收益可进入下一轮训练，事后调参会引入选择偏差。")
     if result.get("selection_notice"):

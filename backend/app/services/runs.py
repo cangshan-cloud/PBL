@@ -215,6 +215,8 @@ def create_composite_run(session: Session, parameters: dict, created_by_id: str 
         raise ValueError("select between two and eight distinct factors")
     definitions = [get_factor(key) for key in factor_keys]
     factor_versions = {item.factor_key: item for item in ensure_factor_catalog(session)}
+    if parameters.get("weighting") == "rolling_screen":
+        raise ValueError("滚动筛选仅适用于历史自选组合")
     weighting, rolling = _weighting(parameters)
     composite_factor = ensure_composite_factor(session, weighting)
     dataset_id = parameters.get("dataset_version_id")
@@ -311,6 +313,8 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
         years["screening"] = ScreeningConfig.model_validate(parameters["screening"]).model_dump()
     parameters["factors"] = list(windows)
     weighting, rolling = _weighting(parameters, limit)
+    if weighting == "rolling_screen" and ("screening" not in years or parameters["training_window"] < 60):
+        raise ValueError("滚动筛选需要启用跨年自选筛选，训练窗口至少 60 日")
     if set(windows).intersection(financial.FACTORS) and (not multi or not dataset.quality_report.get("financial")):
         raise ValueError("请选择含公告日财报的历史包")
     if choice != "price":

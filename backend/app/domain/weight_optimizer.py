@@ -3,7 +3,7 @@ from math import copysign, isfinite
 from statistics import fmean, pstdev
 
 METHODS = {"equal": "等权", "rolling_ic": "滚动 IC 加权",
-           "rolling_icir": "滚动 ICIR", "optimized": "ICIR 约束优化"}
+           "rolling_icir": "滚动 ICIR", "optimized": "ICIR 约束优化", "rolling_screen": "滚动动态筛选"}
 DEFAULTS = {"max_weight": .5, "correlation_penalty": 1., "turnover_penalty": .5, "holding_penalty": 0.}
 
 

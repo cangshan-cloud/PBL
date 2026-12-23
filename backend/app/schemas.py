@@ -112,7 +112,7 @@ class HistoricalResearchRequest(BaseModel):
     inverted_factors: list[str] | None = Field(default=None, max_length=8)
     factor_set: Literal["price", "custom", "fundamental", "pe", "pb", "roe", "netprofit_yoy"] = "price"
     execution: ExecutionConfig | None = None
-    weighting: Literal["equal", "rolling_ic", "rolling_icir", "optimized"] = "equal"
+    weighting: Literal["equal", "rolling_ic", "rolling_icir", "optimized", "rolling_screen"] = "equal"
     max_weight: float | None = Field(default=None, gt=0, le=1, strict=True)
     correlation_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)
     turnover_penalty: float | None = Field(default=None, ge=0, le=10, strict=True)

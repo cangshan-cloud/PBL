@@ -317,3 +317,13 @@ test("screening requires multiple factors, a fixed split and valid thresholds", 
     {screening:{min_abs_rank_ic:NaN,max_correlation:1}},{screening:{min_abs_rank_ic:0,max_correlation:0}}])
     assert.ok(validateResearchConfiguration({...input,...change}));
 });
+
+test("rolling screening requires a long enough window and a screening configuration", () => {
+  const input = {...base,mode:"historical" as const,historicalFactorSet:"custom",historicalSplitEnabled:true,
+    historicalYears:{start:2020,end:2025,validation:2025},historicalFactors:["pe","roe"],
+    weighting:"rolling_screen" as const,trainingWindow:120,screening:{min_abs_rank_ic:.01,max_correlation:.8}};
+  assert.equal(validateResearchConfiguration(input),null);
+  assert.equal(buildResearchConfiguration(input).parameters?.weighting,"rolling_screen");
+  for (const change of [{trainingWindow:59},{screening:undefined},{historicalSplitEnabled:false},{mode:"composite" as const}])
+    assert.ok(validateResearchConfiguration({...input,...change}));
+});

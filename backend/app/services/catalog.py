@@ -51,6 +51,7 @@ def ensure_composite_factor(session: Session, weighting: str = "equal") -> Facto
     formula = {"equal": "sum(zscore(component_i) * weight_i)",
                "rolling_ic": "sum(z_i * mean_ic_i) / sum(abs(mean_ic_i))",
                "rolling_icir": "sum(z_i * ICIR_i) / sum(abs(ICIR_i))",
+               "rolling_screen": "mean(sign(train_rank_ic_i) * z_i for selected i) or baseline_equal",
                "optimized": "sum(z_i * capped_redundancy_turnover_projection(ICIR)_i)"}[weighting]
     factor = session.scalar(
         select(FactorVersion).where(

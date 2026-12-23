@@ -86,3 +86,9 @@ class MixedHistoryTests(unittest.TestCase):
             config = screened.experiment.parameters
             self.assertEqual(config["screening"], {"min_abs_rank_ic":.01, "max_correlation":.8})
             self.assertEqual(create_historical_run(session, config).experiment.parameters, config)
+            for extra in [dict(screening=None),dict(training_window=59)]:
+                with self.assertRaisesRegex(ValueError,"滚动筛选"):
+                    create_historical_run(session,dict(config,weighting="rolling_screen",**extra))
+            dynamic = create_historical_run(session,dict(config,weighting="rolling_screen",training_window=120))
+            stored = dynamic.experiment.parameters
+            self.assertEqual(create_historical_run(session,stored).experiment.parameters,stored)
