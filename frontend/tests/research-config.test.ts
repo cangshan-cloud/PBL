@@ -251,3 +251,14 @@ test("trade simulation is historical only and isolated in the result key", () =>
   assert.match(validateResearchConfiguration({...active, hasHistoricalExposures:false}) ?? "", /增强包/);
   assert.match(validateResearchConfiguration({...active, execution:{...execution, top_n:0}}) ?? "", /持股数/);
 });
+
+test("index enhancement validates caps and requires a benchmark snapshot", () => {
+  const execution = { capital: 1000000, top_n: 20, interval: 5, commission_bps: 3, stamp_bps: 5, slippage_bps: 5 };
+  const enhancement = { stock_cap_pct: 8, industry_band_pct: 5 };
+  const input = { ...base, mode:"historical", hasHistoricalExposures:true, hasBenchmark:true, execution:{...execution, enhancement} } as const;
+  assert.equal(validateResearchConfiguration(input), null);
+  assert.notEqual(buildResearchConfiguration(input).key, buildResearchConfiguration({...input, execution}).key);
+  assert.match(validateResearchConfiguration({...input,hasBenchmark:false}) ?? "", /指数增强/);
+  assert.match(validateResearchConfiguration({...input,execution:{...execution,enhancement:{...enhancement,stock_cap_pct:0}}}) ?? "", /个股/);
+  assert.match(validateResearchConfiguration({...input,execution:{...execution,enhancement:{...enhancement,industry_band_pct:-1}}}) ?? "", /行业/);
+});

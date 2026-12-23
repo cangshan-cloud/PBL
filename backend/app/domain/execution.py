@@ -2,6 +2,8 @@
 from collections import Counter, defaultdict
 from math import floor, isfinite
 
+from app.domain.enhancement import Enhancement
+
 NOTICE = (
     "收盘选股，下一交易日开盘先卖后买，当日买入不可卖。按信号日成分等额分配，未成交买单当日撤销，"
     "退出受阻逐日重试。停牌沿用上次估值。以同日后复权与未复权收盘价之比还原开盘价，"
@@ -40,8 +42,11 @@ def _quote(bar, raw):
     return _fen(opening), _fen(raw), scale
 
 
-def simulate(signals, days, bars, closes, config):
+def simulate(signals, days, bars, closes, config, *, rows=None, benchmark=None, industry_names=None):
     """No forward returns are consulted. A signal on the last day has no execution."""
+    if config.get("enhancement") and (not rows or not benchmark):
+        raise ValueError("指数增强需要基准点位与行业数据")
+    risk = Enhancement(config["enhancement"], rows, benchmark) if config.get("enhancement") else None
     by_day = defaultdict(list)
     for x in signals:
         if x.symbol in closes:
@@ -84,7 +89,11 @@ def simulate(signals, days, bars, closes, config):
         rebalance = bool(previous and (index - 1) % config["interval"] == 0 and by_day[previous])
         if rebalance:
             ranked = sorted(by_day[previous], key=lambda x: (-x.factor, x.symbol))
-            target = [x.symbol for x in ranked[:config["top_n"]]]
+            if risk:
+                weights = risk.plan(previous, [x.symbol for x in ranked], config["top_n"])
+                target = list(weights)
+            else:
+                target = [x.symbol for x in ranked[:config["top_n"]]]
             origin = previous
         budget = equity // len(target) if target else 0
         pending = []
@@ -97,7 +106,8 @@ def simulate(signals, days, bars, closes, config):
             reference = marks[code]
             if code in prices:
                 reference = max(1, floor(reference * scales[code] / prices[code][2] + 0.50000001))
-            desired = _lot(code, budget // reference) if code in target else 0
+            allocation = int(equity * weights[code] + 1e-6) if risk and code in target else budget
+            desired = _lot(code, allocation // reference) if code in target else 0
             if desired == held and (held or code not in target):
                 continue
             sell = desired < held
@@ -130,6 +140,11 @@ def simulate(signals, days, bars, closes, config):
                     if not qty and not reason:
                         reason = "不足申报单位"
                 if buy and qty:
+                    if risk:
+                        buffer = sum(_charges(qty * opening, False, config))
+                        room, constraint = risk.room(code, previous, cash, holdings, prices, marks, buffer)
+                        if room < qty * opening:
+                            qty, reason = _lot(code, room // opening), constraint
                     affordable = min(qty, cash // opening)
                     while affordable:
                         gross = affordable * opening
@@ -162,7 +177,20 @@ def simulate(signals, days, bars, closes, config):
         peak = max(peak, equity)
         daily.append(dict(date=str(day), equity=equity / 100, cash=cash / 100, market_value=assets / 100,
                           adjustment_cash=adjustment_cash / 100, positions=len(holdings), drawdown=equity / peak - 1, rebalance=rebalance))
-    return dict(model="next_open_v1", config=config, notice=NOTICE, daily=daily, orders=orders,
+        if risk:
+            risk.mark(day, daily[-1], holdings, marks, equity)
+    notice = NOTICE.replace("按信号日成分等额分配", "按信号日行业约束分配") if risk else NOTICE
+    extra = {}
+    if risk:
+        baseline = simulate(signals, days, bars, closes, {k: v for k, v in config.items() if k != "enhancement"})
+        for row, base in zip(daily, baseline["daily"], strict=True):
+            row["unconstrained_nav"] = base["equity"] / config["capital"]
+        for row in daily:
+            code = row["worst_industry"]
+            row["industry_name"] = (industry_names or {}).get(code, code)
+        extra["enhancement"] = dict(**risk.finish(daily), unconstrained_return=baseline["total_return"],
+                                    unconstrained_drawdown=baseline["max_drawdown"])
+    return dict(model="next_open_v1", config=config, notice=notice, daily=daily, orders=orders, **extra,
                 total_return=equity / initial - 1, max_drawdown=min(x["drawdown"] for x in daily),
                 filled_orders=sum(o["filled"] > 0 for o in orders), constraints=dict(gaps),
                 adjustments=costs["adjustments"], **{k: costs[k] / 100 for k in ("commission", "stamp", "slippage")},

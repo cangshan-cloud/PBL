@@ -17,6 +17,7 @@ from app.domain.research import calendar_positions, evaluate
 from app.domain.research import Observation, PriceRow
 from app.domain.weight_optimizer import DEFAULTS, METHODS, options
 from app.services.historical_exposures import load_exposures
+from app.services.benchmark import load_benchmark
 from app.domain.execution import simulate
 from app.schemas import ExecutionConfig
 from app.domain.walk_forward import historical_scores, add_historical_controls, walk_forward, summarize
@@ -272,7 +273,9 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
     if parameters.get("execution") is not None:
         if not dataset.quality_report.get("historical_exposures"):
             raise ValueError("交易模拟需要含未复权价格的行业市值增强包")
-        parameters["execution"] = ExecutionConfig.model_validate(parameters["execution"]).model_dump()
+        parameters["execution"] = ExecutionConfig.model_validate(parameters["execution"]).model_dump(exclude_none=True)
+        if parameters["execution"].get("enhancement") and not dataset.quality_report.get("benchmark"):
+            raise ValueError("请先选择含真实沪深300点位的指数增强包")
     control = parameters.get("neutralization", "none")
     if control != "none" and not dataset.quality_report.get("historical_exposures"):
         raise ValueError("请选择含行业市值的沪深300历史包")
@@ -303,7 +306,8 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
         stored["validation_start_date"] = validation_start
     experiment = Experiment(
         name=_research_name(f"2024沪深300动态池{METHODS[weighting]}研究" if rolling else "2024沪深300历史四因子研究", stored)
-        + (" · 交易回测" if stored.get("execution") else ""),
+        + (" · 指数增强" if stored.get("execution", {}).get("enhancement")
+           else " · 交易回测" if stored.get("execution") else ""),
         dataset_version_id=dataset.id,
         factor_version_id=factor.id, parameters=stored,
         created_by_id=created_by_id, code_version=source_fingerprint(),
@@ -514,9 +518,10 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             rolling = parameters.get("weighting", "equal") != "equal"
             rows, report = [], None
             signals = [] if parameters.get("execution") else None
+            industry_names = {}
             closes = {} if signals is not None else None
             if parameters.get("neutralization", "none") != "none" or signals is not None:
-                rows, report = load_exposures(Path(dataset.storage_uri), dataset.checksum, members, closes=closes)
+                rows, report = load_exposures(Path(dataset.storage_uri), dataset.checksum, members, closes=closes, industry_names=industry_names)
                 if report != dataset.quality_report.get("historical_exposures"):
                     raise ValueError("行业市值覆盖与注册记录不一致")
             components = {}
@@ -548,7 +553,13 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             add_historical_controls(result, controls, report, parameters["groups"])
             if signals is not None:
                 result["historical_exposures"] = report
-                result["execution"] = simulate(signals, coverage_days, bars, closes, parameters["execution"])
+                benchmark = None
+                if parameters["execution"].get("enhancement"):
+                    benchmark = load_benchmark(Path(dataset.storage_uri), dataset.checksum, members)
+                    if benchmark[2] != dataset.quality_report.get("benchmark"):
+                        raise ValueError("沪深300基准与注册记录不一致")
+                result["execution"] = simulate(signals, coverage_days, bars, closes, parameters["execution"],
+                                               rows=rows, benchmark=benchmark, industry_names=industry_names)
                 add_run_log(session, run, "execution", f"次日开盘模拟完成，成交 {result['execution']['filled_orders']} 笔")
             if not rolling and parameters.get("validation_start_date"):
                 result["time_split"] = evaluate_time_split(

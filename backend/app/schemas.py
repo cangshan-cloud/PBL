@@ -83,7 +83,14 @@ class CompositeResearchRequest(BaseModel):
     transaction_cost_bps: float = Field(default=10.0, ge=0, le=100)
 
 
+class EnhancementConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    stock_cap_pct: float = Field(default=8., gt=0, le=100, allow_inf_nan=False)
+    industry_band_pct: float = Field(default=5., ge=0, le=100, allow_inf_nan=False)
+
+
 class ExecutionConfig(BaseModel):
+    enhancement: EnhancementConfig | None = None
     model_config = ConfigDict(extra="forbid", strict=True)
     capital: int = Field(default=1000000, ge=10000, le=100000000)
     top_n: int = Field(default=20, ge=1, le=100)

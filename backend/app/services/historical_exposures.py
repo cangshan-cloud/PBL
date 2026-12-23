@@ -12,7 +12,7 @@ NOTICE = ("东方财富历史估值板块的当时可见性与后续修订未经
           "总市值按当日未复权收盘价与总股本核对。缺失证券不补值，不改变原始成分名单。")
 
 
-def load_exposures(path: Path, checksum: str, members, *, closes=None):
+def load_exposures(path: Path, checksum: str, members, *, closes=None, industry_names=None):
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != checksum:
         raise ValueError("历史包清单摘要不匹配")
@@ -49,6 +49,8 @@ def load_exposures(path: Path, checksum: str, members, *, closes=None):
                                  total_mv=float(value["total_mv"])))
     if len(check.by_day) != len(members):
         raise ValueError("存在无有效估值的成分日")
+    if industry_names is not None:
+        industry_names.update(check.industries)
     return rows, {**check.summary(), "classification": "Eastmoney BOARD_CODE",
                   "member_rows": sum(map(len, members.values())), "excluded_by_symbol": missing,
                   "excluded_by_date": dict(sorted(daily.items())), "notice": NOTICE}

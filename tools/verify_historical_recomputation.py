@@ -19,6 +19,7 @@ from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_
 from app.domain.research import evaluate
 from app.domain.weight_optimizer import options
 from app.services.historical_exposures import load_exposures
+from app.services.benchmark import load_benchmark
 from app.domain.execution import simulate
 from app.schemas import ExecutionConfig
 from app.domain.walk_forward import historical_scores, add_historical_controls, summarize
@@ -34,9 +35,10 @@ def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
     parameters = rolling_params or {"neutralization": neutralization}
     rows, report = [], None
     signals = [] if execution else None
+    industry_names = {}
     closes = {} if execution else None
     if parameters.get("neutralization", "none") != "none" or execution:
-        rows, report = load_exposures(manifest_path, manifest_checksum, members, closes=closes)
+        rows, report = load_exposures(manifest_path, manifest_checksum, members, closes=closes, industry_names=industry_names)
     components = {}
     audit = {}
     for key in FACTOR_WINDOWS:
@@ -57,7 +59,8 @@ def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
     add_historical_controls(result, controls, report, groups)
     if execution:
         result["historical_exposures"] = report
-        result["execution"] = simulate(signals, days, bars, closes, execution)
+        benchmark = load_benchmark(manifest_path, manifest_checksum, members) if execution.get("enhancement") else None
+        result["execution"] = simulate(signals, days, bars, closes, execution, rows=rows, benchmark=benchmark, industry_names=industry_names)
     if validation_start_date and not rolling_params:
         result["time_split"] = evaluate_time_split(
             observations, validation_start_date, groups=groups,
@@ -114,7 +117,7 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         if method == "optimized":
             expected_parameters.update(options(parameters, len(FACTOR_WINDOWS)))
     if "execution" in parameters:
-        expected_parameters["execution"] = ExecutionConfig.model_validate(parameters["execution"]).model_dump()
+        expected_parameters["execution"] = ExecutionConfig.model_validate(parameters["execution"]).model_dump(exclude_none=True)
     if parameters.get("neutralization") in ("industry", "size", "industry_size"):
         expected_parameters["neutralization"] = parameters["neutralization"]
     if validation_start is not None:

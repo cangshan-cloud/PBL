@@ -12,7 +12,7 @@ import sys
 from datetime import date
 from itertools import combinations
 from pathlib import Path
-from statistics import fmean, pstdev
+from statistics import fmean, pstdev, stdev
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.verify_reproducibility_export import load_verified_export
@@ -381,6 +381,39 @@ def _verify_portfolio_risk(risk, spread, daily, group_returns):
         raise ValueError("portfolio_risk: invalid relative risk")
 
 
+def verify_enhancement(sim, config):
+    rows, data = sim["daily"], sim["enhancement"]
+    cap, band = config["stock_cap_pct"] / 100, config["industry_band_pct"] / 100
+    active = []
+    for i, row in enumerate(rows):
+        nav = row["index_close"] / rows[0]["index_close"]
+        _close(row["index_nav"], nav, "index_nav")
+        _close(row["excess_return"], row["equity"] / rows[0]["equity"] - nav, "excess_return")
+        _close(row["industry_gap"], row["industry_weight"] - row["industry_reference"], "industry_gap")
+        if i:
+            prev = rows[i-1]
+            active.append((row["equity"] - prev["equity"]) / prev["equity"]
+                          - (row["index_close"] - prev["index_close"]) / prev["index_close"])
+            _close(row["active_return"], active[-1], "active_return")
+    scale = stdev(active) if len(active) > 1 else None
+    _optional_close(data["tracking_error"], scale * math.sqrt(252) if scale is not None else None, "tracking_error")
+    _optional_close(data["information_ratio"], fmean(active) * math.sqrt(252) / scale
+                    if scale and scale > 1e-14 else None, "information_ratio")
+    _close(data["index_return"], rows[-1]["index_nav"] - 1, "index_return")
+    _close(data["excess_return"], sim["total_return"] - data["index_return"], "excess_return")
+    _close(data["unconstrained_return"], rows[-1]["unconstrained_nav"] - 1, "unconstrained_return")
+    if (sum(r["max_stock_weight"] > cap + 1e-12 for r in rows[1:]) != data["stock_breach_days"]
+            or sum(abs(r["industry_gap"]) > band + 1e-12 for r in rows[1:]) != data["industry_breach_days"]):
+        raise ValueError("enhancement: inconsistent breach count")
+    if [t["date"] for t in data["targets"]] != [rows[i-1]["date"] for i, p in enumerate(rows) if p["rebalance"]]:
+        raise ValueError("enhancement: target dates differ")
+    for target in data["targets"]:
+        weights = list(target["weights"].values())
+        if any(not 0 <= w <= cap + 1e-12 for w in weights) or target["cash"] < 0:
+            raise ValueError("enhancement: invalid target weight")
+        _close(math.fsum(weights) + target["cash"], 1, "target_sum")
+
+
 def verify_execution(sim, config, dates):
     """Reconcile the exported cash ledger independently of the matching engine."""
     if sim["config"] != config or [p["date"] for p in sim["daily"]] != dates or not dates:
@@ -434,6 +467,8 @@ def verify_execution(sim, config, dates):
     _close(point["market_value"], sum(h["shares"] * h["close"] for h in sim["holdings"]), "holdings")
     _close(sim["max_drawdown"], worst, "max_drawdown")
     _close(sim["total_return"], equity / initial - 1, "total_return")
+    if config.get("enhancement") or "enhancement" in sim:
+        verify_enhancement(sim, config["enhancement"])
     return {"execution_days": len(dates), "execution_orders": cursor, "execution_fills": fills}
 
 

@@ -6,8 +6,10 @@ export type Neutralization = keyof typeof controlNames;
 export type PriceBasis = "source_close" | "factor_adjusted";
 
 export const executionDefaults = { capital: 1000000, top_n: 20, interval: 5, commission_bps: 3, stamp_bps: 5, slippage_bps: 5 };
-export type ExecutionConfig = typeof executionDefaults;
-export const executionFields: [keyof ExecutionConfig, string, number, number][] = [
+export type ExecutionConfig = typeof executionDefaults & {
+  enhancement?: {stock_cap_pct: number; industry_band_pct: number};
+};
+export const executionFields: [keyof typeof executionDefaults, string, number, number][] = [
   ["capital", "初始资金（元）", 10000, 100000000], ["top_n", "目标持股数", 1, 100],
   ["interval", "调仓间隔（交易日）", 1, 60], ["commission_bps", "佣金（bps）", 0, 100],
   ["stamp_bps", "卖出印花税（bps）", 0, 100], ["slippage_bps", "单边滑点（bps）", 0, 100],
@@ -15,6 +17,7 @@ export const executionFields: [keyof ExecutionConfig, string, number, number][] 
 
 export type ResearchConfigurationInput = {
   execution?: ExecutionConfig;
+  hasBenchmark?: boolean;
   mode: ResearchMode;
   datasetId: string | null;
   factorId: string | null;
@@ -69,6 +72,12 @@ export function validateResearchConfiguration(
   if (input.mode === "historical") {
     if (input.execution) {
       if (!input.hasHistoricalExposures) return "交易回测需要行业市值增强包";
+      if (input.execution.enhancement) {
+        if (!input.hasBenchmark) return "请选择指数增强数据包";
+        const {stock_cap_pct: cap, industry_band_pct: band} = input.execution.enhancement;
+        if (!(cap > 0 && cap <= 100)) return "个股上限须大于 0 且不超过 100%";
+        if (!(band >= 0 && band <= 100)) return "行业偏离须在 0 到 100 个百分点之间";
+      }
       for (const [key, label, min, max] of executionFields) {
         const value = input.execution[key];
         if (!Number.isInteger(value) || value < min || value > max) return label + "须为 " + min + "～" + max + " 的整数";

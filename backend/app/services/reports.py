@@ -243,6 +243,22 @@ def _align_dated_chart_series(
     return dates, aligned
 
 
+def _enhancement_section(sim):
+    data = sim.get("enhancement")
+    if not data:
+        return ""
+    cfg = sim["config"]["enhancement"]
+    return (f"<h3>沪深300指数增强 · {html.escape(data['source'])} 000300</h3>"
+            f"<p>个股上限 {cfg['stock_cap_pct']:g}%，行业偏离 ±{cfg['industry_band_pct']:g} 个百分点。"
+            f"行业参照为{html.escape(data['industry_basis'])}。</p>"
+            f"<p>指数收益 {_fmt(data['index_return'], True)}，累计超额 {_fmt(data['excess_return'], True)}，"
+            f"年化跟踪误差 {_fmt(data['tracking_error'], True)}，信息比率 {_fmt(data['information_ratio'])}。</p>"
+            f"<p>同信号无约束账户收益 {_fmt(data['unconstrained_return'], True)}，"
+            f"最大回撤 {_fmt(data['unconstrained_drawdown'], True)}。"
+            f"收盘个股超限 {data['stock_breach_days']} 日，行业越界 {data['industry_breach_days']} 日，"
+            f"共 {len(sim['daily']) - 1} 个收益日。</p><p>{html.escape(data['notice'])}</p>")
+
+
 def _execution_section(result):
     sim = result.get("execution")
     if not sim:
@@ -251,14 +267,14 @@ def _execution_section(result):
     first, last = sim["daily"][0], sim["daily"][-1]
     reasons = "、".join(f"{k} {v} 笔" for k, v in sim["constraints"].items()) or "无"
     return (f"<h3>次日开盘交易回测 · 仅做多</h3><p>{first['date']} 至 {last['date']}，"
-            f"初始资金 {config['capital']:,} 元，按得分选前 {config['top_n']} 只，每 {config['interval']} 日调仓。"
+            f"初始资金 {config['capital']:,} 元，目标最多 {config['top_n']} 只，每 {config['interval']} 日调仓。"
             f"佣金、卖出印花税、滑点分别假设为 {config['commission_bps']}、{config['stamp_bps']}、"
             f"{config['slippage_bps']} bps，独立于因子分组成本。</p>"
             f"<p>期末权益 {last['equity']:,.2f} 元，累计收益 {_fmt(sim['total_return'], True)}，"
             f"最大回撤 {_fmt(sim['max_drawdown'], True)}，期末持仓 {last['positions']} 只。</p>"
             f"<p>成交 {sim['filled_orders']} 笔，佣金 {sim['commission']:,.2f} 元，印花税 {sim['stamp']:,.2f} 元，"
             f"滑点 {sim['slippage']:,.2f} 元。受限订单（含部分成交）{html.escape(reasons)}。</p>"
-            f"<p>{html.escape(sim['notice'])}</p>")
+            f"<p>{html.escape(sim['notice'])}</p>" + _enhancement_section(sim))
 
 
 def _risk_section(result: dict) -> str:

@@ -42,7 +42,7 @@ type HistoricalExposures = { matched_rows: number; member_rows: number; industry
 type Result = { execution?: ExecutionResult; historical_exposures?: HistoricalExposures; portfolio_risk?: PortfolioRisk; walk_forward?: RollingPlan; neutralization?: ExposureSummary; coverage: number; candidate_coverage?: number; coverage_ratio?: number | null; zero_observation_days?: number; daily_coverage?: { date: string; candidate_symbols?: number; eligible_symbols: number; excluded_symbols?: number; coverage_ratio?: number | null; ic_status: string; group_status: string }[]; time_split?: { validation_start_date: string; embargo_signal_date: string; research: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null }; validation: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null } }; ic_mean: number | null; ic_std: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null; long_short_mean: number | null; long_short_total_return: number | null; long_short_net_total_return: number | null; long_short_turnover: number | null; transaction_cost_bps: number; top_group_turnover: number | null; group_skipped_constant_factor_days?: number; group_skipped_insufficient_sample_days?: number; ic_series: { date: string; ic: number | null; rank_ic: number | null }[]; ic_histogram?: { lower: number; upper: number; count: number }[]; group_nav: { group: number; points: { date: string; nav: number }[] }[]; long_short_series: { date: string; return: number; nav: number; turnover: number; cost: number; net_return: number; net_nav: number }[]; group_returns: { group: number; mean_return: number }[]; composite?: CompositeResult; historical_audit?: HistoricalAudit };
 type Task = { id: string; experiment_id?: string; experiment_name?: string; status: string; progress?: number; result?: Result; error_summary?: string; queued_at?: string; started_at?: string | null; finished_at?: string | null; cancellation_requested_at?: string | null; parameters?: Record<string, unknown>; dataset_version_id?: string; dataset_version?: string; factor_version_id?: string; factor_version?: string; code_version?: string };
 type RunLog = { id: string; level: string; event: string; message: string; created_at: string };
-type QualityReport = { historical_exposures?: HistoricalExposures; market_exposures?: MarketExposures; valid?: boolean; dataset_kind?: string; bundle_id?: string; verified_files?: number; member_trading_days?: number; columns?: string[]; missing_counts?: Record<string, number>; missing_adj_factor_by_symbol?: Record<string, number>; completeness?: Record<string, number>; numeric_summary?: Record<string, { count: number; min: number; max: number; mean: number }>; inferred_market_date_count?: number; weekend_date_count?: number; weekend_row_count?: number; announced_closure_calendar_version?: string; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[]; internal_calendar_gap_count?: number; symbols_with_internal_calendar_gaps?: number; adapter_report?: { source_adjustment_flags?: unknown; source_sha256?: string } };
+type QualityReport = { benchmark?: {industry_basis: string}; historical_exposures?: HistoricalExposures; market_exposures?: MarketExposures; valid?: boolean; dataset_kind?: string; bundle_id?: string; verified_files?: number; member_trading_days?: number; columns?: string[]; missing_counts?: Record<string, number>; missing_adj_factor_by_symbol?: Record<string, number>; completeness?: Record<string, number>; numeric_summary?: Record<string, { count: number; min: number; max: number; mean: number }>; inferred_market_date_count?: number; weekend_date_count?: number; weekend_row_count?: number; announced_closure_calendar_version?: string; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[]; internal_calendar_gap_count?: number; symbols_with_internal_calendar_gaps?: number; adapter_report?: { source_adjustment_flags?: unknown; source_sha256?: string } };
 type Dataset = { id: string; dataset_key: string; name: string; version: string; start_date: string | null; end_date: string | null; row_count: number; symbol_count: number; checksum: string; source_filename: string; status: string; created_at: string; published_at: string | null; created_by?: string | null; published_by?: string | null; quality_report: QualityReport };
 type DatasetPreview = { dataset_id: string; columns: string[]; rows: Record<string, string>[]; preview_count: number; total_rows: number; truncated: boolean };
 type AdapterPreview = { source_sha256: string; report: { source_encoding: string; column_mapping: Record<string, string>; dropped_columns: string[]; converted_rows: number; warnings: string[]; validation: { row_count: number; symbol_count: number; start_date: string; end_date: string; announced_closure_calendar_version?: string; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[] } }; preview: Record<string, string>[] };
@@ -327,6 +327,9 @@ function App() {
   const [sampleStart, setSampleStart] = React.useState("");
   const [sampleEnd, setSampleEnd] = React.useState("");
   const [validationStart, setValidationStart] = React.useState("");
+  const [enhance, setEnhance] = React.useState(false);
+  const [stockCap, setStockCap] = React.useState(8);
+  const [industryBand, setIndustryBand] = React.useState(5);
   const [simulateTrades, setSimulateTrades] = React.useState(false);
   const [execution, setExecution] = React.useState(executionDefaults);
   const [historicalNeutralization, setHistoricalNeutralization] = React.useState<Neutralization>("none");
@@ -416,7 +419,11 @@ function App() {
     sampleEnd,
     validationStart,
     historicalSplitEnabled,
-    execution: simulateTrades && selected?.quality_report.historical_exposures ? execution : undefined,
+    hasBenchmark: Boolean(selected?.quality_report.benchmark),
+    execution: simulateTrades && selected?.quality_report.historical_exposures ? {
+      ...execution, ...(enhance && selected.quality_report.benchmark
+        ? {enhancement: {stock_cap_pct: stockCap, industry_band_pct: industryBand}} : {})
+    } : undefined,
     historicalNeutralization: selected?.quality_report.historical_exposures ? historicalNeutralization : "none",
     hasHistoricalExposures: Boolean(selected?.quality_report.historical_exposures),
     sampleSymbols,
@@ -906,7 +913,7 @@ function App() {
           <small>设为 0 关闭对应惩罚。持仓惩罚依据训练期单因子双边换手估计，不能保证样本外换手下降。</small>
         </div>}
       </section>}
-      {researchMode === "historical" ? <><section className="config card"><div><label htmlFor="historical-dataset">历史数据包</label><select id="historical-dataset" value={selected?.id ?? ""} onChange={event => { setSelectedDataset(event.target.value); setHistoricalNeutralization("none"); setSimulateTrades(false); }}>{eligibleDatasets.map(item => <option key={item.id} value={item.id}>{item.name} · {item.version}</option>)}</select></div>
+      {researchMode === "historical" ? <><section className="config card"><div><label htmlFor="historical-dataset">历史数据包</label><select id="historical-dataset" value={selected?.id ?? ""} onChange={event => { setSelectedDataset(event.target.value); setHistoricalNeutralization("none"); setSimulateTrades(false); setEnhance(false); }}>{eligibleDatasets.map(item => <option key={item.id} value={item.id}>{item.name} · {item.version}</option>)}</select></div>
         <div><label htmlFor="historical-neutralization">组合得分中性化</label>
           <select id="historical-neutralization" disabled={!selected?.quality_report.historical_exposures}
             value={selected?.quality_report.historical_exposures ? historicalNeutralization : "none"}
@@ -929,6 +936,19 @@ function App() {
             <input id={"trade-" + key} type="number" min={min} max={max} value={Number.isNaN(execution[key]) ? "" : execution[key]}
               onChange={e => setExecution({...execution, [key]: e.target.valueAsNumber})} />
           </div>)}</div>
+          <p><label><input type="checkbox" id="index-enhance" disabled={!selected.quality_report.benchmark}
+            checked={enhance && !!selected.quality_report.benchmark} onChange={e => setEnhance(e.target.checked)} /> 沪深300指数增强与持仓约束</label>
+            {!selected.quality_report.benchmark && <small> 请先选择含指数点位的指数增强包。</small>}</p>
+          {enhance && selected.quality_report.benchmark && <>
+            <div className="config">
+              <div><label htmlFor="stock-cap">个股上限（%）</label><input id="stock-cap" type="number" min="0.01" max="100" step="any"
+                value={Number.isNaN(stockCap) ? "" : stockCap} onChange={e => setStockCap(e.target.valueAsNumber)} /></div>
+              <div><label htmlFor="industry-band">行业偏离（±百分点）</label><input id="industry-band" type="number" min="0" max="100" step="any"
+                value={Number.isNaN(industryBand) ? "" : industryBand} onChange={e => setIndustryBand(e.target.valueAsNumber)} /></div>
+            </div>
+            <p>收益基准为沪深300价格指数。行业参照为{selected.quality_report.benchmark.industry_basis}。无法分配的余额留在现金，收盘实际权重可能越界。</p>
+            {execution.top_n * stockCap < 100 && <small>受持股数与个股上限约束，最多可配置 {(execution.top_n * stockCap).toFixed(2)}% 的资金。</small>}
+          </>}
           <small>1 bps = 0.01%。非零佣金每笔最低 5 元，费率为模拟假设。缺少未复权价格的股票不进入交易账户。</small>
         </>}
       </section>
