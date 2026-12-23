@@ -275,3 +275,14 @@ test("multi-year research controls use January cutoffs and preserve legacy behav
   assert.ok(validateResearchConfiguration({...input, historicalYears:{start:2024,end:2022,validation:2025}}));
   assert.equal(buildResearchConfiguration({...input,historicalYears:undefined}).parameters?.validation_start_date, "2024-07-01");
 });
+
+test("financial research preserves the selected direction and separates result keys", () => {
+  const hist = {...base,mode:"historical",historicalYears:{start:2020,end:2025,validation:2025}} as const;
+  const pe = {...hist,historicalFactorSet:"pe"};
+  assert.equal(buildResearchConfiguration(pe).parameters?.factor_set, "pe");
+  assert.notEqual(buildResearchConfiguration(pe).key, buildResearchConfiguration({...hist,historicalFactorSet:"fundamental"}).key);
+  assert.ok(validateResearchConfiguration({...pe,weighting:"rolling_ic"}));
+  assert.equal(validateResearchConfiguration({...hist,historicalFactorSet:"fundamental",weighting:"rolling_ic"}),null);
+  assert.equal(buildResearchConfiguration({...hist,historicalFactorSet:"price"}).parameters?.factor_set, undefined);
+  assert.match(validateResearchConfiguration({...base,factorId:"roe",datasetColumns:["close"]})!,/roe/);
+});

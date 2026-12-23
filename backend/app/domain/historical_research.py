@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 from statistics import fmean, pstdev
 
+from app.domain import financial
 from app.domain.research import Observation
 from app.services.historical_bundle import verify_historical_bundle
 
@@ -143,14 +144,27 @@ def load_historical_bundle(manifest_path: Path, expected_checksum: str | None = 
     return calendar, members, bars
 
 
+def factor_windows(choice):
+    if choice == "price":
+        return FACTOR_WINDOWS
+    if choice == "fundamental":
+        return dict.fromkeys(financial.FACTORS, 0)
+    if choice in financial.FACTORS:
+        return {choice: 0}
+    raise ValueError("未知历史因子方案")
+
+
 def calculate_historical_observations(
     calendar: list[date], members: dict[date, set[str]], bars: dict[str, dict[date, HistoricalBar]],
-    factor: str, *, include_unlabeled: bool = False,
+    factor: str, *, include_unlabeled: bool = False, financial_values=None, invert=False,
 ) -> tuple[list[Observation], dict[str, object]]:
     """Signal eligibility uses t only; label always uses the next market day."""
-    if factor not in FACTOR_WINDOWS:
+    is_financial = factor in financial.FACTORS
+    if is_financial and financial_values is None:
+        raise ValueError("缺少公告日财报")
+    if not is_financial and factor not in FACTOR_WINDOWS:
         raise ValueError("unsupported historical factor")
-    window = FACTOR_WINDOWS[factor]
+    window = FACTOR_WINDOWS.get(factor, 0)
     if not calendar or calendar != sorted(set(calendar)) or not set(members).issubset(set(calendar)):
         raise ValueError("invalid historical calendar or rosters")
     observations: list[Observation] = []
@@ -192,7 +206,15 @@ def calculate_historical_observations(
                 counts["invalid_contiguous_window"] += 1
                 continue
             closes = [item.close for item in window_bars]
-            if factor == "momentum_20d":
+            if is_financial:
+                fields = financial_values[symbol].get(day)
+                value = fields[financial.FACTORS.index(factor)] if fields else None
+                if value is None:
+                    counts["financial_unavailable"] += 1
+                    continue
+                if invert:
+                    value = -value
+            elif factor == "momentum_20d":
                 value = closes[-1] / closes[0] - 1
             elif factor == "reversal_5d":
                 value = -(closes[-1] / closes[0] - 1)

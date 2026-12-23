@@ -25,6 +25,9 @@ def verify_bundle(bundle_dir: Path) -> dict[str, object]:
         _, members, bars = load_historical_bundle(path, checksum)
         _, coverage = load_exposures(path, checksum, members, bars=bars)
         load_benchmark(path, checksum, members)
+        from app.domain import financial
+        if financial.FILE in manifest["file_sha256"]:
+            financial.disclosures(path, checksum, set(bars))
         return dict(bundle_id=bundle_dir.name, verified_files=checked["verified_files"],
                     member_trading_days=len(members), member_rows=coverage["member_rows"],
                     price_symbols=len(bars), price_rows=sum(map(len, bars.values())),

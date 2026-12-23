@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
+from app.domain import financial
+from app.domain.historical_research import factor_windows, calculate_historical_observations, load_historical_bundle
 from app.domain.research import evaluate
 from app.domain.weight_optimizer import options
 from app.services.historical_exposures import load_exposures
@@ -31,23 +32,25 @@ from tools.verify_reproducibility_export import load_verified_export
 
 def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
                      validation_start_date: str | None = None, rolling_params: dict | None = None, neutralization: str = "none",
-                     execution: dict | None = None, years=None) -> dict:
+                     execution: dict | None = None, years=None, choice="price") -> dict:
     calendar, members, bars = load_historical_bundle(manifest_path, manifest_checksum)
-    parameters = rolling_params or {"neutralization": neutralization}
+    parameters = rolling_params or {"neutralization": neutralization, "factor_set": choice}
     rows, report = [], None
     signals = [] if execution else None
     industry_names = {}
-    closes = {} if execution else None
-    if parameters.get("neutralization", "none") != "none" or execution:
+    closes = {} if execution or choice != "price" else None
+    if parameters.get("neutralization", "none") != "none" or closes is not None:
         rows, report = load_exposures(manifest_path, manifest_checksum, members, closes=closes, industry_names=industry_names, bars=bars)
     full_members = members
     if years:
         members, bars, rows = multiyear.select_period(members, bars, rows, closes, *years)
     components = {}
     audit = {}
-    for key in FACTOR_WINDOWS:
+    values = financial.signals(manifest_path, manifest_checksum, full_members, members, closes) if choice != "price" else None
+    for key in factor_windows(choice):
         components[key], audit[key] = calculate_historical_observations(
-            calendar, members, bars, key, include_unlabeled=bool(rolling_params) or bool(report))
+            calendar, members, bars, key, include_unlabeled=bool(rolling_params) or bool(report),
+            financial_values=values, invert=choice == "fundamental" and key in ("pe", "pb"))
     observations, controls, diagnostics, plan, base = historical_scores(
         components, calendar, members, parameters, rows, signals=signals)
     result = evaluate(observations, groups, winsorize=False,
@@ -57,8 +60,12 @@ def recompute_result(manifest_path: Path, manifest_checksum: str, groups: int,
         summarize(plan, base, result)
         days = [d for d in days if plan["folds"][0]["test_start"] <= str(d) <= plan["folds"][-1]["test_end"]]
     enrich_daily_coverage(result, days, {day: len(codes) for day, codes in members.items()})
-    result["composite"] = diagnostics
-    result["preprocessing"] = diagnostics["component_preprocessing"]
+    if diagnostics is not None:
+        result["composite"] = diagnostics
+        result["preprocessing"] = diagnostics["component_preprocessing"]
+    else:
+        result["preprocessing"] = dict(winsorize=True, standardize=True, method="MAD", mad_scale=3.)
+    financial.describe(result, choice)
     result["historical_audit"] = audit
     add_historical_controls(result, controls, report, groups)
     if execution:
@@ -103,14 +110,18 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
     groups = parameters["groups"]
     method = parameters.get("weighting")
     rolling = method in ("rolling_ic", "rolling_icir", "optimized")
+    choice = parameters.get("factor_set", "price")
+    windows = factor_windows(choice)
+    if rolling and len(windows) == 1:
+        raise ValueError("single factor cannot be reweighted")
     expected_components = [
-        {"key": key, "version": "1.0.0", "lookback": window, "weight": None if rolling else 0.25}
-        for key, window in FACTOR_WINDOWS.items()
+        {"key": key, "version": "1.0.0", "lookback": window, "weight": None if rolling else 1 / len(windows)}
+        for key, window in windows.items()
     ]
     validation_start = parameters.get("validation_start_date")
     expected_parameters = {
         "mode": "historical_hs300_2024", "dataset_version_id": dataset["id"],
-        "groups": groups, "factors": list(FACTOR_WINDOWS), "lookbacks": FACTOR_WINDOWS,
+        "groups": groups, "factors": list(windows), "lookbacks": windows,
         "weighting": "equal", "price_basis": "source_close",
         "components": expected_components, "winsorize": True,
         "standardize": True, "mad_scale": 3.0, "transaction_cost_bps": 10.0,
@@ -121,6 +132,8 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         start, end, limit = multiyear.period(parameters.get("start_year"), parameters.get("end_year"),
                                              validation_start, bool(parameters.get("execution")))
         expected_parameters.update(mode=multiyear.MODE, start_year=start, end_year=end)
+        if choice != "price":
+            expected_parameters["factor_set"] = choice
     if rolling:
         window, step = parameters.get("training_window"), parameters.get("rebalance_interval")
         if (type(window) is not int or not 20 <= window <= limit
@@ -128,7 +141,7 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
             raise ValueError("unsupported historical rolling configuration")
         expected_parameters.update(weighting=method, training_window=window, rebalance_interval=step)
         if method == "optimized":
-            expected_parameters.update(options(parameters, len(FACTOR_WINDOWS)))
+            expected_parameters.update(options(parameters, len(windows)))
     if "execution" in parameters:
         expected_parameters["execution"] = ExecutionConfig.model_validate(parameters["execution"]).model_dump(exclude_none=True)
     if parameters.get("neutralization") in ("industry", "size", "industry_size"):
@@ -146,6 +159,8 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
         config["neutralization"] = parameters["neutralization"]
     if multi:
         config["years"] = (start, end)
+        if choice != "price":
+            config["choice"] = choice
     result = recompute_result(manifest_path, dataset["checksum_sha256"], groups, validation_start, **config)
     saved = export["result"]
     if "portfolio_risk" not in saved:  # Snapshots produced before risk analysis was introduced.
@@ -155,7 +170,7 @@ def verify_recomputation(export_path: Path, manifest_path: Path, *, require_v2: 
                          if key not in result or key not in saved or not _same_result(result[key], saved[key]))
         raise ValueError(f"historical recomputation mismatch: {', '.join(changed)}")
     return {"bundle_id": manifest_path.parent.name, "groups": groups,
-            "observations": result["coverage"], "factors": len(FACTOR_WINDOWS)}
+            "observations": result["coverage"], "factors": len(windows)}
 
 
 def main() -> None:

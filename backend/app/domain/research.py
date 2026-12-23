@@ -26,6 +26,9 @@ class PriceRow:
     pe: float | None = None
     adj_factor: float | None = None
     industry: str | None = None
+    pb: float | None = None
+    roe: float | None = None
+    netprofit_yoy: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

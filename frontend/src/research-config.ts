@@ -44,6 +44,7 @@ export type ResearchConfigurationInput = {
   sampleStart: string;
   sampleEnd: string;
   validationStart: string;
+  historicalFactorSet?: string;
   historicalYears?: { start: number; end: number; validation: number };
   historicalSplitEnabled?: boolean;
   historicalNeutralization?: Neutralization;
@@ -71,6 +72,11 @@ export function validateResearchConfiguration(
     if (!Number.isInteger(step) || step < 1 || step > 60) return "权重更新间隔须为 1～60 天的整数";
   }
   if (input.mode === "historical") {
+    if (input.historicalFactorSet && input.historicalFactorSet !== "price") {
+      if (!input.historicalYears) return "请选择含公告日财报的跨年数据包";
+      if (input.historicalFactorSet !== "fundamental" && input.weighting && input.weighting !== "equal")
+        return "单因子不支持滚动组合权重";
+    }
     const years = input.historicalYears;
     if (years) {
       const valid = (value: number) => Number.isInteger(value) && value >= 2020 && value <= 2025;
@@ -97,6 +103,10 @@ export function validateResearchConfiguration(
     return input.historicalNeutralization && input.historicalNeutralization !== "none" && !input.hasHistoricalExposures
       ? "请选择含行业市值的历史包" : null;
   }
+  const fields = input.mode === "single" ? [input.factorId] : input.compositeFactors;
+  const absent = fields.filter(k => k && ["pe", "pb", "roe", "netprofit_yoy"].includes(k) &&
+    input.datasetColumns && !input.datasetColumns.includes(k));
+  if (absent.length) return "数据缺少 " + absent.join("、") + "，请选择含公告日财报的历史包或导入相应字段";
   const control = input.neutralization ?? "none";
   if (input.datasetColumns && control !== "none") {
     const missing = [
@@ -172,6 +182,7 @@ export function buildResearchConfiguration(input: ResearchConfigurationInput): {
         ...(input.execution && input.hasHistoricalExposures ? { execution: input.execution } : {}),
         ...(input.hasHistoricalExposures && input.historicalNeutralization && input.historicalNeutralization !== "none"
           ? { neutralization: input.historicalNeutralization } : {}),
+        ...(input.historicalFactorSet && input.historicalFactorSet !== "price" ? {factor_set: input.historicalFactorSet} : {}),
         ...(input.historicalYears ? {start_year: input.historicalYears.start, end_year: input.historicalYears.end} : {}),
         ...(input.historicalSplitEnabled ? { validation_start_date: input.historicalYears ? input.historicalYears.validation + "-01-01" : "2024-07-01" } : {}) }
     : mode === "composite"

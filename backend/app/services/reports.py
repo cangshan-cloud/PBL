@@ -639,10 +639,12 @@ def build_report_html(run: Run, result: dict) -> str:
     universe_risk = ("本研究按历史时点查询成分，但成分生效、停牌状态与来源数据仍需独立核验，不能宣称完全消除偏差。"
                      if historical else "若使用当前成分股回溯历史，可能存在幸存者偏差。")
     if historical:
+        if result.get("financial_notice"):
+            component_rows += "<h2>财务数据时点与方向</h2><p>" + html.escape(result["financial_notice"]) + "</p>"
         audit_rows = "".join(
             f"<tr><td>{html.escape(key)}</td><td>{int(item['totals'].get('factor_signal', 0))}</td>"
             f"<td>{int(item['totals'].get('valid_return', 0))}</td>"
-            f"<td>{int(item['totals'].get('invalid_contiguous_window', 0))}</td>"
+            f"<td>{int(item['totals'].get('invalid_contiguous_window', 0) + item['totals'].get('financial_unavailable', 0))}</td>"
             f"<td>{int(item['totals'].get('label_suspended', 0))}</td></tr>"
             for key, item in historical.items()
         )
@@ -651,7 +653,7 @@ def build_report_html(run: Run, result: dict) -> str:
             '因子使用连续市场交易日窗口，收益仅取下一市场交易日。完整逐日计数见结构化结果。'
             '这只是条件研究检验，不是可成交回测，也不能宣称完全消除偏差。</p>'
             '<table><thead><tr><th>因子</th><th>有效因子信号</th><th>有效次日收益</th>'
-            '<th>窗口无效</th><th>次日停牌</th></tr></thead><tbody>' + audit_rows + '</tbody></table>'
+            '<th>窗口或财务值无效</th><th>次日停牌</th></tr></thead><tbody>' + audit_rows + '</tbody></table>'
         )
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

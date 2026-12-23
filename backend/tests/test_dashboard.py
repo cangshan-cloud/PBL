@@ -32,7 +32,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(result["scope"], "personal")
             self.assertEqual(result["tasks"]["total"], 1)
             self.assertEqual(result["tasks"]["by_status"]["pending"], 1)
-            self.assertEqual(result["factors"]["builtin"], 6)
+            self.assertEqual(result["factors"]["builtin"], 9)
 
     def test_viewer_scope_is_global(self):
         with Session(self.engine, expire_on_commit=False) as session:

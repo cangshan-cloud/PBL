@@ -12,7 +12,8 @@ from app.domain.factors import calculate_factor, get_factor
 from app.domain.neutralization import LABELS, check_exposures, paired_summary, prepare_signal
 from app.domain.prices import apply_price_basis
 from app.domain.composite import combine_factor_observations
-from app.domain.historical_research import FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
+from app.domain import financial
+from app.domain.historical_research import factor_windows, FACTOR_WINDOWS, calculate_historical_observations, load_historical_bundle
 from app.domain.research import calendar_positions, evaluate
 from app.domain.research import Observation, PriceRow
 from app.domain.weight_optimizer import DEFAULTS, METHODS, options
@@ -293,16 +294,28 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
         years = dict(start_year=start, end_year=end)
         label = str(start) if start == end else f"{start}—{end}"
     weighting, rolling = _weighting(parameters, limit)
-    factor = ensure_composite_factor(session, weighting)
+    choice = parameters.get("factor_set", "price")
+    windows = factor_windows(choice)
+    if choice != "price":
+        if not multi or not dataset.quality_report.get("financial"):
+            raise ValueError("请选择含公告日财报的历史包")
+        years["factor_set"] = choice
+    if len(windows) == 1:
+        if rolling:
+            raise ValueError("单因子不支持滚动组合权重")
+        factor = next(item for item in ensure_factor_catalog(session) if item.factor_key == choice)
+    else:
+        factor = ensure_composite_factor(session, weighting)
+    title = f"{label}沪深300" + financial.LABELS.get(choice, "动态池" if rolling else "历史四因子")
     stored = {
         "mode": multiyear.MODE if multi else "historical_hs300_2024", "dataset_version_id": dataset.id, **years,
         **({"neutralization": control} if control != "none" else {}),
         **({"execution": parameters["execution"]} if parameters.get("execution") else {}),
-        "groups": int(parameters.get("groups", 5)), "factors": list(FACTOR_WINDOWS),
-        "lookbacks": FACTOR_WINDOWS, "weighting": weighting, "price_basis": "source_close",
+        "groups": int(parameters.get("groups", 5)), "factors": list(windows),
+        "lookbacks": windows, "weighting": weighting, "price_basis": "source_close",
         "components": [
-            {"key": key, "version": "1.0.0", "lookback": window, "weight": None if rolling else 0.25}
-            for key, window in FACTOR_WINDOWS.items()
+            {"key": key, "version": "1.0.0", "lookback": window, "weight": None if rolling else 1 / len(windows)}
+            for key, window in windows.items()
         ],
         "winsorize": True, "standardize": True, "mad_scale": 3.0,
         "transaction_cost_bps": 10.0,
@@ -316,7 +329,7 @@ def create_historical_run(session: Session, parameters: dict, created_by_id: str
     if validation_start is not None:
         stored["validation_start_date"] = validation_start
     experiment = Experiment(
-        name=_research_name(f"{label}沪深300动态池{METHODS[weighting]}研究" if rolling else f"{label}沪深300历史四因子研究", stored)
+        name=_research_name(title + (METHODS[weighting] if rolling else "") + "研究", stored)
         + (" · 指数增强" if stored.get("execution", {}).get("enhancement")
            else " · 交易回测" if stored.get("execution") else ""),
         dataset_version_id=dataset.id,
@@ -530,8 +543,9 @@ def execute_research_run(session: Session, run_id: str) -> Run:
             rows, report = [], None
             signals = [] if parameters.get("execution") else None
             industry_names = {}
-            closes = {} if signals is not None else None
-            if parameters.get("neutralization", "none") != "none" or signals is not None:
+            choice = parameters.get("factor_set", "price")
+            closes = {} if signals is not None or choice != "price" else None
+            if parameters.get("neutralization", "none") != "none" or closes is not None:
                 rows, report = load_exposures(Path(dataset.storage_uri), dataset.checksum, members, closes=closes, industry_names=industry_names, bars=bars)
                 if report != dataset.quality_report.get("historical_exposures"):
                     raise ValueError("行业市值覆盖与注册记录不一致")
@@ -542,17 +556,19 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                                                               parameters["start_year"], parameters["end_year"])
             components = {}
             audit = {}
-            for key in FACTOR_WINDOWS:
+            values = financial.signals(Path(dataset.storage_uri), dataset.checksum, full_members, members, closes) if choice != "price" else None
+            for key in factor_windows(choice):
                 run = _stop_if_cancelled(session, run_id)
                 if run.status == RunStatus.CANCELLED:
                     return run
                 components[key], audit[key] = calculate_historical_observations(
-                    calendar, members, bars, key, include_unlabeled=rolling or bool(report))
+                    calendar, members, bars, key, include_unlabeled=rolling or bool(report),
+                    financial_values=values, invert=choice == "fundamental" and key in ("pe", "pb"))
             observations, controls, diagnostics, plan, base = historical_scores(
                 components, calendar, members, parameters, rows, signals=signals)
             if rolling:
                 add_run_log(session, run, "walk_forward", f"动态股票池完成 {len(plan['folds'])} 段样本外验证")
-            add_run_log(session, run, "factor_calculated", f"四因子共同有效收益观测{len(observations)}条")
+            add_run_log(session, run, "factor_calculated", f"{len(components)} 项因子有效收益观测{len(observations)}条")
             run = _stop_if_cancelled(session, run_id)
             if run.status == RunStatus.CANCELLED:
                 return run
@@ -563,8 +579,12 @@ def execute_research_run(session: Session, run_id: str) -> Run:
                 summarize(plan, base, result)
                 coverage_days = [d for d in coverage_days if plan["folds"][0]["test_start"] <= str(d) <= plan["folds"][-1]["test_end"]]
             enrich_daily_coverage(result, coverage_days, {day: len(codes) for day, codes in members.items()})
-            result["composite"] = diagnostics
-            result["preprocessing"] = diagnostics["component_preprocessing"]
+            if diagnostics is not None:
+                result["composite"] = diagnostics
+                result["preprocessing"] = diagnostics["component_preprocessing"]
+            else:
+                result["preprocessing"] = dict(winsorize=True, standardize=True, method="MAD", mad_scale=3.)
+            financial.describe(result, choice)
             result["historical_audit"] = audit
             add_historical_controls(result, controls, report, parameters["groups"])
             if signals is not None:

@@ -21,15 +21,17 @@ def traded(row):
                 and float(row["close"] or 0) > 0)
 
 
-def check_day(calendar, index, roster, prices, saved):
+def check_day(calendar, index, roster, prices, saved, eligible=None):
     """Intersect 21 closing prices, 20 turnover values and a strictly t+1 label."""
     day = calendar[index]
-    if index < 20 or index + 1 >= len(calendar):
+    if (eligible is None and index < 20) or index + 1 >= len(calendar):
         raise ValueError(f"missing warmup or next market day: {day}")
     expected = {}
     for symbol in roster:
         series = prices[symbol]
-        window = [series.get(d) for d in calendar[index-20:index+1]]
+        if eligible is not None and symbol not in eligible:
+            continue
+        window = [series.get(d) for d in calendar[index-20:index+1]] if eligible is None else [series.get(day)]
         if not all(map(traded, window)) or window[-1]["isST"] != "0":
             continue
         if any(not row["turn"] or float(row["turn"]) < 0 for row in window[1:]):
@@ -42,6 +44,34 @@ def check_day(calendar, index, roster, prices, saved):
     for symbol, value in expected.items():
         if not math.isclose(saved[symbol], value, rel_tol=0, abs_tol=1e-12):
             raise ValueError(f"{day} {symbol}: wrong next-day return")
+
+
+def financial_eligibility(root, rosters, factors):
+    # Independently join the last visible revision of the latest applicable period.
+    from datetime import date
+    from calendar import monthrange
+    reports = {}
+    for row in read_csv(root / "financial/disclosures.csv"):
+        year, q = divmod(int(row["period"]), 100)
+        end = date(year, q * 3, monthrange(year, q * 3)[1])
+        reports.setdefault(row["symbol"], []).append((end, row["announcement"], row))
+    eligible = {}
+    for day, roster in rosters.items():
+        current = date.fromisoformat(day)
+        eligible[day] = set()
+        for code in roster:
+            visible = [x for x in reports[code] if x[1] < day]
+            for factor in factors:
+                annual = factor == "pe"
+                point = max((x for x in visible if not annual or x[0].month == 12), default=None)
+                if not point or (current - point[0]).days > (550 if annual else 210):
+                    break
+                value = point[2][{"pe": "eps", "pb": "bps"}.get(factor, factor)]
+                if not value or (factor in {"pe", "pb"} and float(value) <= 0):
+                    break
+            else:
+                eligible[day].add(code)
+    return eligible
 
 
 def verify(root: Path, artifact: Path, snapshot: Path):
@@ -93,8 +123,10 @@ def verify(root: Path, artifact: Path, snapshot: Path):
     target = [d for d in rosters if d >= start]
     if not target or set(actual) - set(target) or target != [r["date"] for r in result["daily_coverage"]]:
         raise ValueError("incorrect out-of-sample dates")
+    factors = set(result.get("historical_audit", {}))
+    eligible = financial_eligibility(root, rosters, factors) if factors and factors <= {"pe", "pb", "roe", "netprofit_yoy"} else {}
     for d in target:
-        check_day(days, days.index(d), rosters[d] - excluded, prices, actual.get(d, {}))
+        check_day(days, days.index(d), rosters[d] - excluded, prices, actual.get(d, {}), eligible.get(d))
     changes = []
     for previous, today in zip(rosters, list(rosters)[1:]):
         if rosters[today] != rosters[previous]:

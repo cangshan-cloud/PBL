@@ -199,6 +199,17 @@ def historical_scores(components, calendar, members, params, rows, *, signals=No
                       for k, items in components.items()}
     if params.get("weighting", "equal") != "equal":
         return historical_walk_forward(components, calendar, members, params, rows, signals)
+    if len(components) == 1:
+        items = next(iter(components.values()))
+        if controlled:
+            scores, (baseline, info) = prepare_signal(items, rows, params, False)
+            controls = (_labeled(baseline), info)
+        else:
+            scores = list(_transform(items, params).values())
+            controls = None
+        if signals is not None:
+            signals.extend(scores)
+        return _labeled(scores), controls, None, None, None
     weights = dict.fromkeys(components, 1 / len(components))
     if not controlled and signals is None:
         scores, diag = combine_factor_observations(components, weights)

@@ -37,6 +37,9 @@ def load_price_file(path: Path, expected_checksum: str | None = None) -> list[Pr
             turnover_rate=optional_number(row, "turnover_rate"),
             total_mv=optional_number(row, "total_mv"),
             pe=optional_number(row, "pe"),
+            pb=optional_number(row, "pb"),
+            roe=optional_number(row, "roe"),
+            netprofit_yoy=optional_number(row, "netprofit_yoy"),
             adj_factor=optional_number(row, "adj_factor"),
             industry=(row.get("industry") or "").strip() or None,
         )

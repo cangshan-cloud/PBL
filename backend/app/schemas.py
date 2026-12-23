@@ -101,6 +101,7 @@ class ExecutionConfig(BaseModel):
 
 
 class HistoricalResearchRequest(BaseModel):
+    factor_set: Literal["price", "fundamental", "pe", "pb", "roe", "netprofit_yoy"] = "price"
     execution: ExecutionConfig | None = None
     weighting: Literal["equal", "rolling_ic", "rolling_icir", "optimized"] = "equal"
     max_weight: float | None = Field(default=None, gt=0, le=1, strict=True)

@@ -123,7 +123,10 @@ FACTOR_REGISTRY = {
         FactorDefinition("volatility_20d", "20日波动率", "risk", "1.0.0", "std(daily_return, N)", "衡量窗口内日收益率的总体标准差。", ("close",), 20, _volatility),
         FactorDefinition("turnover_20d", "20日平均换手率", "liquidity", "1.0.0", "mean(turnover_rate, N)", "衡量股票在窗口内的平均换手水平。", ("close", "turnover_rate"), 20, lambda rows, lookback, positions, missing=False: _rolling_field(rows, lookback, "turnover_rate", positions, missing)),
         FactorDefinition("market_cap", "总市值", "size", "1.0.0", "total_mv(t)", "使用当日总市值衡量公司规模。", ("close", "total_mv"), None, lambda rows, lookback, positions, missing=False: _point_field(rows, lookback, "total_mv", positions, missing)),
-        FactorDefinition("pe", "市盈率", "valuation", "1.0.0", "pe(t)", "使用当日市盈率衡量估值水平。", ("close", "pe"), None, lambda rows, lookback, positions, missing=False: _point_field(rows, lookback, "pe", positions, missing)),
+        FactorDefinition("pb", "市净率 PB", "valuation", "1.0.0", "pb(t)", "每股价格与每股净资产之比。", ("close", "pb"), None, lambda rows, lookback, positions, missing=False: _point_field(rows, lookback, "pb", positions, missing)),
+        FactorDefinition("roe", "净资产收益率 ROE", "quality", "1.0.0", "roe(t)", "截至信号日已公开的净资产收益率（%）。", ("close", "roe"), None, lambda rows, lookback, positions, missing=False: _point_field(rows, lookback, "roe", positions, missing)),
+        FactorDefinition("netprofit_yoy", "归母净利润同比增长率", "growth", "1.0.0", "netprofit_yoy(t)", "截至信号日已公开的归母净利润同比增速（%）。", ("close", "netprofit_yoy"), None, lambda rows, lookback, positions, missing=False: _point_field(rows, lookback, "netprofit_yoy", positions, missing)),
+        FactorDefinition("pe", "市盈率", "valuation", "1.0.0", "pe(t)", "CSV 使用给定 PE，历史财报包使用静态市盈率。", ("close", "pe"), None, lambda rows, lookback, positions, missing=False: _point_field(rows, lookback, "pe", positions, missing)),
     )
 }
 

@@ -22,6 +22,9 @@ COLUMN_ALIASES = {
     "turnover_rate": ("turnover_rate", "turn", "换手率"),
     "total_mv": ("total_mv", "总市值"),
     "industry": ("industry", "行业", "所属行业", "行业代码"),
+    "pb": ("pb", "pb_mrq", "市净率"),
+    "roe": ("roe", "净资产收益率", "净资产收益率(%)"),
+    "netprofit_yoy": ("netprofit_yoy", "归母净利润同比", "归母净利润同比增长率", "盈利增长率"),
     "pe": ("pe", "pe_ttm", "pettm", "市盈率", "市盈率ttm"),
 }
 ALIAS_LOOKUP = {
@@ -29,7 +32,7 @@ ALIAS_LOOKUP = {
     for canonical, aliases in COLUMN_ALIASES.items()
     for alias in aliases
 }
-STANDARD_ORDER = ["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount", "adj_factor", "turnover_rate", "total_mv", "pe", "industry"]
+STANDARD_ORDER = ["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount", "adj_factor", "turnover_rate", "total_mv", "pe", "pb", "roe", "netprofit_yoy", "industry"]
 NUMERIC_COLUMNS = set(STANDARD_ORDER) - {"trade_date", "symbol", "industry"}
 
 

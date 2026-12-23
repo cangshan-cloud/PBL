@@ -22,17 +22,17 @@ def rows(days: int = 8) -> list[PriceRow]:
                     10 + symbol_index * day + day * day / 10,
                     turnover_rate=symbol_index + day / 10,
                     total_mv=1000 * symbol_index + day,
-                    pe=8 * symbol_index + day / 10,
+                    pe=8 * symbol_index + day / 10, pb=symbol_index, roe=day, netprofit_yoy=-day,
                 )
             )
     return output
 
 
 class FactorTests(unittest.TestCase):
-    def test_registry_contains_six_published_factors(self):
+    def test_registry_contains_nine_published_factors(self):
         self.assertEqual(
             set(FACTOR_REGISTRY),
-            {"momentum_20d", "reversal_5d", "volatility_20d", "turnover_20d", "market_cap", "pe"},
+            {"momentum_20d", "reversal_5d", "volatility_20d", "turnover_20d", "market_cap", "pe", "pb", "roe", "netprofit_yoy"},
         )
         self.assertTrue(all(item.public_dict()["status"] == "available" for item in FACTOR_REGISTRY.values()))
 
@@ -87,12 +87,16 @@ class FactorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported factor"):
             get_factor("future_factor")
 
-    def test_bundled_demo_dataset_supports_all_published_factors(self):
+    def test_bundled_demo_rejects_unavailable_financial_fields(self):
         data = load_sample_prices()
         self.assertEqual(len(data), 2400)
         self.assertEqual(len({item.symbol for item in data}), 20)
         for factor_key, definition in FACTOR_REGISTRY.items():
             with self.subTest(factor=factor_key):
+                if factor_key in {"pb", "roe", "netprofit_yoy"}:
+                    with self.assertRaisesRegex(ValueError, factor_key):
+                        calculate_factor(factor_key, data)
+                    continue
                 observations = calculate_factor(factor_key, data, definition.default_lookback)
                 self.assertGreater(len(observations), 0)
 

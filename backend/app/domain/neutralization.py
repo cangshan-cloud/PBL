@@ -1,6 +1,7 @@
 """Daily equal-weight least squares on industry indicators and/or log market cap."""
 from collections import defaultdict
 from dataclasses import replace
+from decimal import Context, Decimal
 from math import fsum, isfinite, log, sqrt
 from statistics import fmean
 
@@ -26,7 +27,7 @@ def check_exposures(mode: str, columns: set[str]) -> None:
 
 
 def neutralize(observations: list[Observation], rows: list[PriceRow], mode: str,
-               *, standardize: bool) -> tuple[list[Observation], dict]:
+               *, standardize: bool, portable_log: bool = False) -> tuple[list[Observation], dict]:
     """Residualize a preprocessed signal. Never fill missing exposures across dates."""
     if mode not in MODES or mode == "none":
         raise ValueError("请选择有效的中性化模式")
@@ -34,6 +35,10 @@ def neutralize(observations: list[Observation], rows: list[PriceRow], mode: str,
     size = "total_mv" in MODES[mode]
     if not observations:
         raise ValueError("没有可用于中性化的信号日观测，请检查窗口及样本范围")
+    # Keep archived studies on their original libm path. New PIT studies need
+    # bit-identical log exposures across macOS and Linux before the OLS fit.
+    context = Context(prec=28)
+    size_log = (lambda value: float(context.ln(Decimal.from_float(value)))) if portable_log else log
     lookup = {(r.trade_date, r.symbol): r for r in rows}
     days = defaultdict(list)
     for item in observations:
@@ -50,8 +55,9 @@ def neutralize(observations: list[Observation], rows: list[PriceRow], mode: str,
             if size and (not row.total_mv or row.total_mv <= 0 or not isfinite(row.total_mv)):
                 raise ValueError(f"{day} {item.symbol} 中性化要求当日总市值 total_mv 为正数")
             groups[label if industry else ""].append(i)
-            x.append(log(row.total_mv) if size else 0.0)
+            x.append(size_log(row.total_mv) if size else 0.0)
             y.append(item.factor)
+        raw_logs = x.copy() if size else None
         df = len(items) - len(groups) - int(size)
         if df <= 0:
             raise ValueError(f"{day} 中性化自由度不足，请扩大证券样本或减少控制变量")
@@ -84,7 +90,7 @@ def neutralize(observations: list[Observation], rows: list[PriceRow], mode: str,
             "industry_count": len(groups) if industry else None,
             "singleton_count": sum(len(g) == 1 for g in groups.values()) if industry else 0,
             "max_abs_group_mean": max(abs(fmean(scores[i] for i in g)) for g in groups.values()),
-            "log_size_correlation": pearson(scores, [log(lookup[(day, p.symbol)].total_mv) for p in items]) if size else None,
+            "log_size_correlation": pearson(scores, raw_logs) if size else None,
             "zero_residual": not norm,
         })
     return output, {"mode": mode, "method": "daily_equal_weight_ols_v1", "daily": diagnostics,
@@ -98,7 +104,8 @@ def prepare_signal(observations, rows, parameters, composite):
     baseline = observations if composite else preprocess_observations(
         observations, winsorize=parameters.get("winsorize", True), standardize=False,
         mad_scale=parameters.get("mad_scale", 3.0))
-    adjusted, info = neutralize(baseline, rows, mode, standardize=parameters.get("standardize", True))
+    adjusted, info = neutralize(baseline, rows, mode, standardize=parameters.get("standardize", True),
+                                portable_log=parameters.get("factor_set", "price") != "price")
     info["target"] = "composite" if composite else "single"
     return adjusted, (baseline, info)
 

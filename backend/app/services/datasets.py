@@ -20,7 +20,7 @@ from app.services.market_calendar import CALENDAR_VERSION, CALENDAR_SOURCES, is_
 
 
 REQUIRED_COLUMNS = {"trade_date", "symbol", "close"}
-OPTIONAL_NUMERIC_COLUMNS = {"open", "high", "low", "volume", "amount", "adj_factor", "turnover_rate", "total_mv", "pe"}
+OPTIONAL_NUMERIC_COLUMNS = {"open", "high", "low", "volume", "amount", "adj_factor", "turnover_rate", "total_mv", "pe", "pb", "roe", "netprofit_yoy"}
 DATASET_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,49}$")
 TRADE_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -368,7 +368,13 @@ def register_hs300_bundle(session: Session, *, bundle_id: str, data_root: Path,
         from app.services.benchmark import INDEX, load_benchmark
         if INDEX in manifest["file_sha256"]:
             _, _, extra["benchmark"] = load_benchmark(manifest_path, verified["checksum"], members)
+    from app.domain import financial
+    if multi and financial.FILE in manifest["file_sha256"]:
+        events = financial.disclosures(manifest_path, verified["checksum"], set(bars))
+        extra["financial"] = dict(symbols=len(events), reports=sum(map(len, events.values())), notice=financial.NOTICE)
     suffix = " · 行业市值" if extra else ""
+    if "financial" in extra:
+        suffix = " · 公告日财报" + suffix
     if "benchmark" in extra:
         suffix += " · 指数增强"
     dataset = DatasetVersion(
