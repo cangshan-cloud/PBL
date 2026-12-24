@@ -8,6 +8,7 @@
 
 | ID | 日期 | 类型／状态 | 内容 | 记录 | 对应位置 |
 | --- | --- | --- | --- | --- | --- |
+| CHG-20261224-004 | 2026-12-24 | release / verified on Mac | v1.1.0 全链路回归、恢复演练与部署冻结 | [记录](changes/2026-12-24-004-release.md) | docker-compose.release.yml、docs/ORBSTACK_DEPLOYMENT.md、四模块验收 |
 | CHG-20261224-003 | 2026-12-24 | feature / verified on Mac | 全站布局、交互和任务列表性能 | [记录](changes/2026-12-24-003-workspace-ui.md) | frontend/src/main.tsx、frontend/src/layout.css、backend/app/services/runs.py、四模块验收 |
 | CHG-20261224-002 | 2026-12-24 | feature / verified on Mac | Parquet 行情、DuckDB 查询与因子矩阵 | [记录](changes/2026-12-24-002-parquet-duckdb.md) | backend/app/services/columnar.py、frontend/src/main.tsx、四模块验收 |
 | CHG-20261224-001 | 2026-12-24 | fix / verified on Mac | HTML 站内目录与长标题修复、收尾范围复核 | [记录](changes/2026-12-24-001-report-preview.md) | frontend/src/report-list.ts、frontend/src/layout.css、四模块验收 |

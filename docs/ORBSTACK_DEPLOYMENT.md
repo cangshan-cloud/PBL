@@ -4,6 +4,21 @@
 
 API 与 Worker 镜像从同一份 `backend/pyproject.toml` 读取依赖，先安装依赖再复制应用代码。2026-10-12 的重复构建中，两者的依赖安装层均显示 `CACHED`；若依赖清单或基础镜像变化，仍会重新安装。
 
+## v1.1.0 本机冻结版本
+
+在原项目根目录使用同一 Compose 项目名 fbl 和原有数据目录。已有验收镜像时可直接启动。
+
+```bash
+docker compose -p fbl -f docker-compose.yml -f docker-compose.release.yml up -d --no-build --pull never --wait
+docker compose -p fbl -f docker-compose.yml -f docker-compose.release.yml ps
+```
+
+本机私有备份位于 `artifacts/private-v1.1.0/`，含数据库、用户记录、研究数据和 arm64 镜像，不随源码分发。先在备份目录运行 `shasum -a 256 -c SHA256SUMS`。需要离线恢复时，在独立 Docker 环境用 `docker image load -i images.tar` 加载五个镜像，按 images.txt 核对 API、Worker、Web、PostgreSQL 和 Redis 的镜像 ID。
+
+恢复数据时使用独立目录和空数据库卷，避免覆盖现有环境。暂停原站或为副本配置独立端口。将 files.tar 解包至新目录下的 data，确认包含 runtime、sample、real/bundles。先启动副本 db 和 redis，再将 factorlab.dump 通过标准输入传给该副本的 `docker compose exec -T db pg_restore -U factorlab --exit-on-error -d factorlab`。使用与备份一致的数据库角色、环境和项目名配置。恢复后启动其余服务，执行数据与归档巡检。单独恢复镜像不会恢复研究数据。
+
+如需撤回部署，优先使用上一套已验证的同源 API 和 Worker 以及对应网页，先停发任务再切换。旧镜像的本机备份标签为 pre-1.1.0，恢复前应检查两端源码指纹，若不一致就从同一提交重新构建两者。此次无数据库迁移。
+
 ## 启动
 
 在项目根目录执行：

@@ -2,7 +2,9 @@
 
 面向国内股票市场的私有部署研究平台。研究人员可以选择已发布的数据版本，运行单因子检验、滚动组合和交易回测，下载独立 HTML 研究报告及复现包。仓库自带演示数据。沪深 300 跨年研究需另备私有历史包。
 
-**[课程版收尾核对](docs/changes/2026-12-24-001-report-preview.md)** · [上一轮验收记录](docs/changes/2026-12-23-011-final.md)
+**[课程版 v1.1.0 冻结与验收](docs/changes/2026-12-24-004-release.md)** · [冻结镜像启动与恢复](docs/ORBSTACK_DEPLOYMENT.md)
+
+**[此前收尾核对](docs/changes/2026-12-24-001-report-preview.md)** · [上一轮验收记录](docs/changes/2026-12-23-011-final.md)
 
 [查看当前进度与 PRD 差距](docs/PRD_ACCEPTANCE_MATRIX_2026-10-14.md) · [2026-12-22 实测记录](docs/changes/2026-12-22-001-course-release-verification.md) · [Mac 启动与镜像源故障处理](docs/ORBSTACK_DEPLOYMENT.md)
 

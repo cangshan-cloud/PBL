@@ -1,0 +1,12 @@
+# Local course release. The three application images must already exist.
+# Use with docker-compose.yml and "up --no-build --pull never".
+services:
+  api:
+    image: factorlab-api:1.1.0
+    pull_policy: never
+  worker:
+    image: factorlab-worker:1.1.0
+    pull_policy: never
+  web:
+    image: factorlab-web:1.1.0
+    pull_policy: never
