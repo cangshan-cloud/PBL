@@ -106,3 +106,28 @@ test("report polling waits for each request and stays at the idle interval", asy
   await flush();
   assert.equal(scheduled.size, 0);
 });
+
+test("hidden pages suspend polling, resume once and clean up listeners", async () => {
+  const {clock, scheduled} = fakeClock();
+  let hidden = true, loads = 0, detached = false;
+  let change = () => {};
+  clock.hidden = () => hidden;
+  clock.watchVisibility = callback => { change = callback; return () => { detached = true; }; };
+  const stop = startTaskPolling(async () => { loads++; return []; }, assert.fail, undefined, clock);
+  assert.equal(loads, 0);
+  hidden = false;
+  change(); change();
+  await flush();
+  assert.equal(loads, 1);
+  assert.equal(scheduled.size, 1);
+  hidden = true;
+  change();
+  assert.equal(scheduled.size, 0);
+  hidden = false;
+  change();
+  await flush();
+  assert.equal(loads, 2);
+  stop();
+  assert.ok(detached);
+  assert.equal(scheduled.size, 0);
+});

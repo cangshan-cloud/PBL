@@ -1024,6 +1024,16 @@ class ApiJourneyTests(unittest.TestCase):
         )
         self.assertEqual(second.status_code, 201, second.text)
         other_researcher = self.auth("second_researcher", "second-pass123")
+        summaries = "/api/v1/research/task-summaries"
+        self.assertEqual(self.client.get(summaries).status_code, 401)
+        self.assertFalse(any(row["id"] == task_id for row in self.client.get(summaries, headers=other_researcher).json()))
+        for role in (admin, researcher, viewer):
+            row = next(r for r in self.client.get(summaries, headers=role).json() if r["id"] == task_id)
+            self.assertTrue(row["has_result"])
+            self.assertNotIn("result", row)
+            full = self.client.get("/api/v1/research/tasks/" + task_id, headers=role).json()
+            self.assertEqual({key: full[key] for key in row if key != "has_result"},
+                             {key: value for key, value in row.items() if key != "has_result"})
         self.assertFalse(any(item["id"] == task_id for item in self.client.get("/api/v1/research/tasks", headers=other_researcher).json()))
         self.assertFalse(any(item["run_id"] == task_id for item in self.client.get("/api/v1/reports", headers=other_researcher).json()))
         for path in (

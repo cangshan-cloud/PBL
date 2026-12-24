@@ -141,7 +141,7 @@ class ArtifactResponse(BaseModel):
     storage_uri: str | None
 
 
-class RunResponse(BaseModel):
+class RunMetadata(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -160,6 +160,13 @@ class RunResponse(BaseModel):
     factor_version_id: str
     factor_version: str
     code_version: str
+
+
+class RunSummary(RunMetadata):
+    has_result: bool
+
+
+class RunResponse(RunMetadata):
     observation_parquet: dict | None = None
     result: dict | None = None
 

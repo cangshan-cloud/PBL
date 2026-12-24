@@ -12,11 +12,18 @@ export function taskRefreshDelay(tasks: readonly RefreshableTask[] | null): numb
 export type TaskPollClock = {
   schedule(callback: () => void, delayMs: number): number;
   cancel(handle: number): void;
+  hidden?(): boolean;
+  watchVisibility?(change: () => void): () => void;
 };
 
 const browserClock: TaskPollClock = {
   schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
   cancel: handle => window.clearTimeout(handle),
+  hidden: () => document.hidden,
+  watchVisibility(change) {
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  },
 };
 
 function startPolling<T>(
@@ -28,17 +35,27 @@ function startPolling<T>(
 ): () => void {
   let active = true;
   let timer: number | undefined;
+  let busy = false;
   const refresh = async () => {
+    if (!active || busy || clock.hidden?.()) return;
+    busy = true;
     let latest: T | null = null;
     let failed = false;
     try { latest = await load(); }
     catch (error) { failed = true; if (active) onError(error); }
+    busy = false;
     if (!active) return;
     onSettled();
+    if (clock.hidden?.()) return;
     timer = clock.schedule(() => { timer = undefined; void refresh(); }, nextDelay(latest, failed));
   };
+  const clear = () => {
+    if (timer !== undefined) clock.cancel(timer);
+    timer = undefined;
+  };
+  const unsubscribe = clock.watchVisibility?.(() => { clear(); void refresh(); });
   void refresh();
-  return () => { active = false; if (timer !== undefined) clock.cancel(timer); };
+  return () => { active = false; clear(); unsubscribe?.(); };
 }
 
 export function startTaskPolling(

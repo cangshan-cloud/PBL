@@ -19,7 +19,7 @@ from app.domain.factors import FACTOR_REGISTRY, get_factor
 from app.db import Base, engine, get_db
 from app.auth import authenticate, create_access_token, get_current_user, require_roles
 from app.models import DatasetVersion, Run, RunLog, RunStatus, User, UserRole
-from app.schemas import ComparisonRequest, CompositeResearchRequest, DatasetPreviewResponse, DatasetVersionResponse, HistoricalBundleRegistrationRequest, HistoricalResearchRequest, LoginRequest, ReportSummaryResponse, ResearchRequest, RunLogResponse, RunResponse, TokenResponse, UserCreateRequest, UserResponse, UserUpdateRequest
+from app.schemas import ComparisonRequest, CompositeResearchRequest, DatasetPreviewResponse, DatasetVersionResponse, HistoricalBundleRegistrationRequest, HistoricalResearchRequest, LoginRequest, ReportSummaryResponse, ResearchRequest, RunLogResponse, RunResponse, RunSummary, TokenResponse, UserCreateRequest, UserResponse, UserUpdateRequest
 from app.services.catalog import ensure_composite_factor, ensure_demo_catalog, ensure_factor_catalog
 from app.services import columnar
 from app.services.cn_csv_adapter import adapt_cn_stock_csv
@@ -37,7 +37,7 @@ from app.services.dashboard import build_dashboard
 from app.services.comparisons import compare_runs, comparison_csv, comparison_html
 from app.services.conclusions import build_run_conclusion
 from app.services.historical_audit import historical_audit_csv
-from app.services.runs import create_composite_run, create_historical_run, create_research_run, execute_research_run, fail_pending_enqueue, get_run, list_run_logs, list_runs, request_cancellation, serialize_run
+from app.services.runs import create_composite_run, create_historical_run, create_research_run, execute_research_run, fail_pending_enqueue, get_run, list_run_logs, list_run_summaries, list_runs, request_cancellation, serialize_run
 from app.services.reports import get_report, list_reports, read_verified_report, report_delivery_copy
 from app.services.reproducibility import build_reproducibility_bundle
 from app.tasks import celery_app, execute_research_run_task
@@ -339,6 +339,11 @@ def create_composite_task(request: CompositeResearchRequest, user: User = Depend
     if run is None:
         raise HTTPException(500, "多因子任务状态不可读取")
     return serialize_run(run)
+
+
+@app.get("/api/v1/research/task-summaries", response_model=list[RunSummary])
+def task_summaries(user: User = Depends(get_current_user), session: Session = Depends(get_db)) -> list[dict]:
+    return list_run_summaries(session, user.id if user.role == UserRole.RESEARCHER else None)
 
 
 @app.get("/api/v1/research/tasks", response_model=list[RunResponse])

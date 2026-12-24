@@ -1,7 +1,7 @@
-type CandidateTask = { status: string; result?: unknown };
+type CandidateTask = { status: string; result?: unknown; has_result?: boolean };
 
 export function comparisonCandidateHint(tasks: readonly CandidateTask[], loading: boolean): string | null {
-  const successful = tasks.filter(task => task.status === "success" && task.result).length;
+  const successful = tasks.filter(task => task.status === "success" && (task.has_result ?? task.result)).length;
   if (successful >= 2) return null;
   if (loading) return "正在刷新研究任务候选…";
   if (tasks.some(task => task.status === "pending" || task.status === "running")) {

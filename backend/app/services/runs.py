@@ -379,6 +379,26 @@ def get_run(session: Session, run_id: str) -> Run | None:
     )
 
 
+def list_run_summaries(session: Session, owner_id: str | None) -> list[dict]:
+    # Keep JSON metrics, report bodies and logs out of recurring list requests.
+    has_result = select(Artifact.id).where(
+        Artifact.run_id == Run.id, Artifact.artifact_type == "metrics"
+    ).exists()
+    query = (
+        select(Run.id, Run.experiment_id, Experiment.name.label("experiment_name"),
+               Run.status, Run.progress, Run.error_summary, Run.queued_at, Run.started_at,
+               Run.finished_at, Run.cancellation_requested_at, Experiment.parameters,
+               Experiment.dataset_version_id, DatasetVersion.version.label("dataset_version"),
+               Experiment.factor_version_id, FactorVersion.version.label("factor_version"),
+               Experiment.code_version, has_result.label("has_result"))
+        .select_from(Run).join(Run.experiment).join(Experiment.dataset_version)
+        .join(Experiment.factor_version).order_by(Run.queued_at.desc(), Run.id.desc())
+    )
+    if owner_id is not None:
+        query = query.where(Experiment.created_by_id == owner_id)
+    return [dict(row) for row in session.execute(query).mappings()]
+
+
 def list_runs(session: Session) -> list[Run]:
     return list(
         session.scalars(

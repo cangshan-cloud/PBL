@@ -42,7 +42,7 @@ type ExposureSummary = {
 type HistoricalExposures = { schema?: string; matched_rows: number; member_rows: number; industry_count: number; excluded_by_symbol: Record<string, number>; notice: string };
 type AnnualRow = { year: string; days: number; ic: number | null; rank_ic: number | null; account_return?: number; index_return?: number; excess?: number };
 type Result = { selection_notice?:string; financial_notice?:string; annual_breakdown?: AnnualRow[]; historical_notice?: string; execution?: ExecutionResult; historical_exposures?: HistoricalExposures; portfolio_risk?: PortfolioRisk; walk_forward?: RollingPlan; neutralization?: ExposureSummary; coverage: number; candidate_coverage?: number; coverage_ratio?: number | null; zero_observation_days?: number; daily_coverage?: { date: string; candidate_symbols?: number; eligible_symbols: number; excluded_symbols?: number; coverage_ratio?: number | null; ic_status: string; group_status: string }[]; time_split?: { validation_start_date: string; embargo_signal_date: string; research: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null }; validation: { start_date: string; end_date: string; observation_count: number; signal_date_count: number; valid_ic_dates: number; ic_mean: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null } }; ic_mean: number | null; ic_std: number | null; rank_ic_mean: number | null; icir: number | null; ic_positive_ratio: number | null; long_short_mean: number | null; long_short_total_return: number | null; long_short_net_total_return: number | null; long_short_turnover: number | null; transaction_cost_bps: number; top_group_turnover: number | null; group_skipped_constant_factor_days?: number; group_skipped_insufficient_sample_days?: number; ic_series: { date: string; ic: number | null; rank_ic: number | null }[]; ic_histogram?: { lower: number; upper: number; count: number }[]; group_nav: { group: number; points: { date: string; nav: number }[] }[]; long_short_series: { date: string; return: number; nav: number; turnover: number; cost: number; net_return: number; net_nav: number }[]; group_returns: { group: number; mean_return: number }[]; composite?: CompositeResult; historical_audit?: HistoricalAudit };
-type Task = { id: string; observation_parquet?:ColumnarInfo|null; experiment_id?: string; experiment_name?: string; status: string; progress?: number; result?: Result; error_summary?: string; queued_at?: string; started_at?: string | null; finished_at?: string | null; cancellation_requested_at?: string | null; parameters?: Record<string, unknown>; dataset_version_id?: string; dataset_version?: string; factor_version_id?: string; factor_version?: string; code_version?: string };
+type Task = { id: string; has_result?: boolean; observation_parquet?:ColumnarInfo|null; experiment_id?: string; experiment_name?: string; status: string; progress?: number; result?: Result; error_summary?: string; queued_at?: string; started_at?: string | null; finished_at?: string | null; cancellation_requested_at?: string | null; parameters?: Record<string, unknown>; dataset_version_id?: string; dataset_version?: string; factor_version_id?: string; factor_version?: string; code_version?: string };
 type RunLog = { id: string; level: string; event: string; message: string; created_at: string };
 type ColumnarInfo = {columns?:string[]; rows:number; bytes:number; sha256:string; engine_version:string; source_format?:"csv"|"parquet"};
 type QualityReport = { columnar?:ColumnarInfo; financial?: {symbols:number;reports:number;notice:string}; benchmark?: {industry_basis: string}; historical_exposures?: HistoricalExposures; market_exposures?: MarketExposures; valid?: boolean; dataset_kind?: string; bundle_id?: string; verified_files?: number; member_trading_days?: number; columns?: string[]; missing_counts?: Record<string, number>; missing_adj_factor_by_symbol?: Record<string, number>; completeness?: Record<string, number>; numeric_summary?: Record<string, { count: number; min: number; max: number; mean: number }>; inferred_market_date_count?: number; weekend_date_count?: number; weekend_row_count?: number; announced_closure_calendar_version?: string; announced_weekday_closure_date_count?: number; announced_weekday_closure_row_count?: number; announced_weekday_closure_dates?: string[]; calendar_uncovered_years?: number[]; internal_calendar_gap_count?: number; symbols_with_internal_calendar_gaps?: number; adapter_report?: { source_adjustment_flags?: unknown; source_sha256?: string } };
@@ -300,6 +300,34 @@ function ExposurePanel({ data }: { data: ExposureSummary }) {
   </section>;
 }
 
+const pages = [
+  ["dashboard", "项目总览", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"],
+  ["research", "研究工作台", "M3 3v18h18 M6 15l5-6 4 3 6-8"],
+  ["datasets", "数据集", "M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6 M4 12a8 3 0 0 0 16 0"],
+  ["factors", "因子库", "M12 3l10 5-10 5L2 8z M2 12l10 5 10-5 M2 16l10 5 10-5"],
+  ["tasks", "任务中心", "M3 6l2 2 3-4 M11 6h10 M3 13l2 2 3-4 M11 13h10 M3 20h5 M11 20h10"],
+  ["comparisons", "实验对比", "M4 20V9h6v11z M14 20V4h6v16z"],
+  ["reports", "报告中心", "M5 3h10l4 4v14H5z M14 3v5h5 M9 12h6 M9 16h6"],
+  ["users", "用户管理", "M8 12a4 4 0 1 0 0-8a4 4 0 1 0 0 8 M2 21v-2a6 4 0 0 1 12 0v2 M16 5a4 4 0 0 1 0 7 M17 15q5 0 5 6"],
+] as const;
+
+function Fold({title, children}: React.PropsWithChildren<{title: string}>) {
+  const [open, setOpen] = React.useState(false);
+  return <details className="fold" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{title}</summary>{open && children}
+  </details>;
+}
+
+// A list may stay pinned while the user reads the bottom of another result.
+function revealDetail(selector: string) {
+  requestAnimationFrame(() => {
+    const section = document.querySelector(selector);
+    if (!section) return;
+    const top = section.getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight * 0.55) section.scrollIntoView({block:"start"});
+  });
+}
+
 function App() {
   const [user, setUser] = React.useState<User | null>(null);
   const [authChecked, setAuthChecked] = React.useState(false);
@@ -321,6 +349,8 @@ function App() {
   const [reportListLoading, setReportListLoading] = React.useState(false);
   const [reportQuery, setReportQuery] = React.useState("");
   const [selectedReportId, setSelectedReportId] = React.useState("");
+  const [previewError, setPreviewError] = React.useState("");
+  const [previewRetry, setPreviewRetry] = React.useState(0);
   const [reportHtml, setReportHtml] = React.useState<SelectedResource<string> | null>(null);
   const [datasets, setDatasets] = React.useState<Dataset[]>([]);
   const [factors, setFactors] = React.useState<Factor[]>([]);
@@ -397,8 +427,31 @@ function App() {
   const canSplit = !multiYear || firstYear < lastYear;
   const financialDataset = published.find(item => item.quality_report.financial);
   const selectedFactor = factors.find(item => item.id === selectedFactorKey) ?? factors[0];
+  const [datasetQuery, setDatasetQuery] = React.useState("");
+  const [datasetStatus, setDatasetStatus] = React.useState("all");
+  const [candidateQuery, setCandidateQuery] = React.useState("");
+  const [detail, setDetail] = React.useState<Task | null>(null);
+  const [detailError, setDetailError] = React.useState("");
+  const [retryDetail, setRetryDetail] = React.useState(0);
+  const [listLoading, setListLoading] = React.useState(false);
+  const filteredDatasets = datasets.filter(d => (datasetStatus === "all" || datasetStatus === d.status)
+    && [d.name, d.dataset_key, d.version, d.id].some(v => v.toLowerCase().includes(datasetQuery.trim().toLowerCase())));
+  const candidates = filterTasks(tasks, candidateQuery, "success").filter(t => t.has_result);
   const visibleTasks = filterTasks(tasks, taskQuery, taskStatusFilter);
-  const selectedTask = visibleTasks.find(item => item.id === selectedTaskId) ?? visibleTasks[0];
+  const summary = visibleTasks.find(item => item.id === selectedTaskId) ?? visibleTasks[0];
+  const selectedTask = detail && detail.id === summary?.id && detail.status === summary.status ? detail : summary;
+  const detailId = view === "tasks" && summary?.status === "success" && summary.has_result ? summary.id : undefined;
+  React.useEffect(() => {
+    if (!detailId || !user || detail?.id === detailId) return;
+    const controller = new AbortController();
+    setDetailError("");
+    apiFetch("/research/tasks/" + detailId, {signal: controller.signal}).then(async response => {
+      if (!response.ok) throw new Error();
+      const full: Task = await response.json();
+      if (!controller.signal.aborted) setDetail(full);
+    }).catch(() => { if (!controller.signal.aborted) setDetailError(detailId); });
+    return () => controller.abort();
+  }, [detailId, detail?.id, user, retryDetail]);
   const visibleReports = filterReports(reports, reportQuery);
   const selectedReport = selectVisibleReport(visibleReports, selectedReportId);
   const selectedReportDataset = reportDatasetByIdentity(datasets, selectedReport);
@@ -478,7 +531,19 @@ function App() {
   };
   const { parameters: researchParameters, key: researchConfigKey } = buildResearchConfiguration(researchInput);
   const researchValidationError = validateResearchConfiguration(researchInput, selected?.start_date, selected?.end_date);
-  const task = resultForConfiguration(latestResearchTask(rawTask, tasks, researchRunning), taskConfigKey, researchConfigKey);
+  const recovered = latestResearchTask(rawTask, tasks, researchRunning);
+  const recoverId = recovered !== rawTask && recovered?.has_result ? recovered.id : undefined;
+  React.useEffect(() => {
+    if (!recoverId || researchRunning) return;
+    const controller = new AbortController();
+    apiFetch("/research/tasks/" + recoverId, {signal: controller.signal}).then(async response => {
+      if (!response.ok) throw new Error();
+      const full: Task = await response.json();
+      if (!controller.signal.aborted) setTask(current => current?.id === recoverId ? full : current);
+    }).catch(() => { if (!controller.signal.aborted) setNotice("恢复研究结果失败，请到任务中心重试。"); });
+    return () => controller.abort();
+  }, [recoverId, researchRunning]);
+  const task = resultForConfiguration(recoverId ? rawTask : recovered, taskConfigKey, researchConfigKey);
 
   const loadDatasets = React.useCallback(async () => {
     const session = authSession.current;
@@ -526,7 +591,7 @@ function App() {
     const session = authSession.current;
     const request = ++taskLoadSerial.current;
     const value = await loadForLatestRequest(async () => {
-      const response = await apiFetch("/research/tasks");
+      const response = await apiFetch("/research/task-summaries");
       if (!response.ok) throw new Error("任务列表加载失败");
       return response.json() as Promise<Task[]>;
     }, session, () => authSession.current, request, () => taskLoadSerial.current);
@@ -569,9 +634,11 @@ function App() {
   }, [selected?.id]);
   React.useEffect(() => {
     if (!user || view !== "tasks") return;
+    setListLoading(true);
     return startTaskPolling(
       async () => (await loadTasks()) ?? latestTaskSnapshot.current,
       error => setNotice(String(error)),
+      () => setListLoading(false),
     );
   }, [user, view, loadTasks]);
   React.useEffect(() => {
@@ -595,14 +662,15 @@ function App() {
   React.useEffect(() => { if (user?.role === "admin" && view === "users") loadUsers().catch(error => setNotice(String(error))); }, [user, view, loadUsers]);
   React.useEffect(() => {
     if (!user || view !== "reports" || !selectedReport) { setReportHtml(null); return; }
-    let active = true;
-    apiFetch(`/reports/${selectedReport.run_id}/html`).then(async response => {
-      if (!response.ok) throw new Error("报告预览加载失败");
+    const controller = new AbortController();
+    setPreviewError("");
+    apiFetch(`/reports/${selectedReport.run_id}/html`, {signal:controller.signal}).then(async response => {
+      if (!response.ok) throw new Error();
       const html = await response.text();
-      if (active) setReportHtml({ id: selectedReport.run_id, value: html });
-    }).catch(error => { if (active) setNotice(String(error)); });
-    return () => { active = false; };
-  }, [user, view, selectedReport?.run_id]);
+      if (!controller.signal.aborted) setReportHtml({ id: selectedReport.run_id, value: html });
+    }).catch(() => { if (!controller.signal.aborted) setPreviewError(selectedReport.run_id); });
+    return () => controller.abort();
+  }, [user, view, selectedReport?.run_id, previewRetry]);
   React.useEffect(() => {
     if (!user || view !== "tasks" || !selectedTask) { setTaskLogs(null); return; }
     let active = true;
@@ -679,6 +747,7 @@ function App() {
         if (issues.length) { setUploadIssues(issues); return; }
         throw new Error(errorMessage(payload, "数据导入失败"));
       }
+      setDatasetQuery(""); setDatasetStatus("all");
       setIsParquet(false); setNotice(`已导入 ${payload.name}，请检查后发布`); form.reset(); setAdapterPreview(null);
       setAdapterPreviewAttempted(false); setAdapterPreviewInvalidated(false); await loadDatasets();
     } catch (error) { if (session === authSession.current) setNotice(String(error)); }
@@ -695,6 +764,7 @@ function App() {
       const payload = await response.json();
       if (!response.ok) throw new Error(errorMessage(payload, "历史包注册失败"));
       setBundleId(""); setNotice(`历史数据包 ${payload.version} 已注册为草稿，请核对后发布`);
+      setDatasetQuery(""); setDatasetStatus("all");
       await loadDatasets();
     } catch (error) { setNotice(String(error)); }
     finally { setLoading(false); }
@@ -733,7 +803,7 @@ function App() {
       const response = await apiFetch(`/datasets/${id}/publish`, { method: "POST" });
       const payload = await response.json();
       if (!response.ok) throw new Error(errorMessage(payload, "发布失败"));
-      setNotice(`数据版本 ${payload.version} 已发布`); await loadDatasets(); setSelectedDataset(id);
+      setDatasetStatus("all"); setNotice(`数据版本 ${payload.version} 已发布`); await loadDatasets(); setSelectedDataset(id);
     } catch (error) { setNotice(String(error)); }
     finally { setLoading(false); }
   }
@@ -780,6 +850,11 @@ function App() {
     setTask(null);
     setTaskConfigKey("");
     setTasks([]);
+    setDetail(null);
+    setDetailError("");
+    setCandidateQuery("");
+    setDatasetQuery("");
+    setDatasetStatus("all");
     latestTaskSnapshot.current = [];
     setSelectedTaskId("");
     setTaskQuery("");
@@ -932,6 +1007,14 @@ function App() {
     finally { setLoading(false); }
   }
 
+  React.useLayoutEffect(() => {
+    const label = pages.find(([key]) => key === view)?.[1];
+    document.title = user ? label + " · FactorLab" : "FactorLab 多因子研发平台";
+    window.scrollTo(0, 0);
+    document.querySelector<HTMLElement>("main")?.focus({preventScroll:true});
+    document.querySelector("nav .active")?.scrollIntoView({block:"nearest", inline:"nearest"});
+  }, [view, user]);
+
   if (!authChecked) return <div className="login-page"><div className="login-card"><div className="brand dark"><span>FL</span><strong>FactorLab</strong></div><p>正在验证会话…</p></div></div>;
   if (!user) return <div className="login-page"><form className="login-card" onSubmit={login}><div className="brand dark"><span>FL</span><strong>FactorLab</strong></div><p className="eyebrow">PRIVATE RESEARCH PLATFORM</p><h1>登录研究平台</h1>{notice && <div className="error">{notice}</div>}<label>用户名<input name="username" autoComplete="username" required defaultValue="admin" /></label><label>密码<input name="password" type="password" autoComplete="current-password" required /></label><button disabled={loading}>{loading ? "登录中…" : "登录"}</button><small>演示账号由部署环境初始化，请勿在生产环境使用默认密码。</small></form></div>;
 
@@ -945,14 +1028,20 @@ function App() {
   function toggleCompositeFactor(key: string) {
     setCompositeFactors(current => current.includes(key) ? current.filter(item => item !== key) : current.length < 8 ? [...current, key] : current);
   }
-  return <div className="shell"><aside><div className="brand"><span>FL</span><strong>FactorLab</strong></div><nav><button className={view === "dashboard" ? "active" : ""} onClick={() => { setView("dashboard"); loadDashboard().catch(() => undefined); }}>项目总览</button><button className={view === "research" ? "active" : ""} onClick={() => setView("research")}>研究工作台</button><button className={view === "datasets" ? "active" : ""} onClick={() => setView("datasets")}>数据集</button><button className={view === "factors" ? "active" : ""} onClick={() => setView("factors")}>因子库</button><button className={view === "tasks" ? "active" : ""} onClick={() => setView("tasks")}>任务中心</button><button className={view === "comparisons" ? "active" : ""} onClick={() => { setComparisonCandidatesLoading(true); setView("comparisons"); }}>实验对比</button><button className={view === "reports" ? "active" : ""} onClick={() => { setReportListLoading(true); setView("reports"); }}>报告中心</button>{isAdmin && <button className={view === "users" ? "active" : ""} onClick={() => setView("users")}>用户管理</button>}</nav><div className="account"><strong>{user.display_name}</strong><span>{user.role}</span><button onClick={logout}>退出登录</button></div><p className="scope">课程验收版 · 沪深 A 股日频</p></aside>
-    <main>{notice && <div className="notice">{notice}</div>}{view === "dashboard" ? <>
-      <header><div><p className="eyebrow">PROJECT OVERVIEW · {dashboard?.scope === "personal" ? "PERSONAL" : "GLOBAL"}</p><h1>研究平台运行概览</h1><p>{dashboard?.scope === "personal" ? "展示共享研究资源和你创建的任务与报告。" : "展示平台共享资源及全部研究活动。"}</p></div><button onClick={() => setView("research")} disabled={!canResearch}>{canResearch ? "新建研究" : "只读访问"}</button></header>
+  return <div className="shell"><aside><div className="brand"><span>FL</span><strong>FactorLab</strong></div><nav aria-label="主导航">{pages.map(([key, label, icon]) => key === "users" && !isAdmin ? null :
+      <button key={key} aria-current={view === key ? "page" : undefined} className={view === key ? "active" : ""}
+        onClick={() => {
+          if (key === "dashboard") loadDashboard().catch(error => setNotice(String(error)));
+          if (key === view) { window.scrollTo(0, 0); return; }
+          setView(key);
+        }}><svg aria-hidden="true" viewBox="0 0 24 24"><path d={icon}/></svg>{label}</button>)}</nav><div className="account"><strong>{user.display_name}</strong><span>{user.role}</span><button onClick={logout}>退出登录</button></div><p className="scope">课程验收版 · 沪深 A 股日频</p></aside>
+    <main tabIndex={-1}>{notice && <div className="notice feedback" role="status"><span>{notice}</span><button aria-label="关闭通知" onClick={() => setNotice("")}>×</button></div>}{view === "dashboard" ? <>
+      <header><div><p className="eyebrow">PROJECT OVERVIEW · {dashboard?.scope === "personal" ? "PERSONAL" : "GLOBAL"}</p><h1>项目总览</h1><p>{dashboard?.scope === "personal" ? "展示共享研究资源和你创建的任务与报告。" : "展示平台共享资源及全部研究活动。"}</p></div><button onClick={() => setView("research")} disabled={!canResearch}>{canResearch ? "新建研究" : "只读访问"}</button></header>
       <section className="overview-metrics"><article className="card"><label>已发布数据</label><b>{dashboard?.datasets.published ?? "—"}</b><small>草稿 {dashboard?.datasets.draft ?? 0} · 共 {dashboard?.datasets.total ?? 0} 个版本</small></article><article className="card"><label>内置因子</label><b>{dashboard?.factors.builtin ?? "—"}</b><small>等权、IC 与 ICIR 优化</small></article><article className="card"><label>研究任务</label><b>{dashboard?.tasks.total ?? "—"}</b><small>成功率 {number(dashboard?.tasks.success_rate, true)}</small></article><article className="card"><label>研究报告</label><b>{dashboard?.reports.total ?? "—"}</b><small>成功任务自动归档</small></article></section>
       <section className="overview-grid"><article className="card status-overview"><div className="section-title"><div><p className="eyebrow">TASK HEALTH</p><h2>任务状态分布</h2></div><button onClick={() => openTask("")}>查看全部</button></div>{["success","running","pending","failed","cancelled"].map(status => { const count = dashboard?.tasks.by_status[status] ?? 0; const total = dashboard?.tasks.total || 1; return <div className="status-row" key={status}><span>{statusLabel(status)}</span><div><i className={status} style={{width: `${count / total * 100}%`}} /></div><b>{count}</b></div>; })}</article><article className="card recent-activity"><div className="section-title"><div><p className="eyebrow">RECENT RUNS</p><h2>近期研究活动</h2></div></div>{dashboard?.recent_tasks.map(item => <button key={item.id} onClick={() => openTask(item.id)}><span className={`status ${item.status}`}>{statusLabel(item.status)}</span><b>{item.experiment_name}</b><small>{formatTime(item.queued_at)}</small></button>)}{!dashboard?.recent_tasks.length && <div className="empty">尚无研究任务，从研究工作台开始第一次运行。</div>}</article></section>
       <section className="card platform-scope"><div><p className="eyebrow">CURRENT SCOPE</p><h2>沪深 A 股 · 日频 · 私有部署</h2></div><span>最新数据：{dashboard?.datasets.latest_name ?? "暂无"}</span><span>研究结果仅用于课程研究，不构成投资建议</span></section>
     </> : view === "research" ? <>
-      <header><div><p className="eyebrow">RESEARCH WORKSPACE</p><h1>把因子想法变成可复现的证据</h1><p>固定数据版本、因子口径与检验参数，一次运行保留完整研究轨迹。</p></div><button onClick={runResearch} disabled={researchRunning || !canResearch || !selected || !!researchValidationError || (researchMode === "single" ? !selectedFactor : researchMode === "composite" ? compositeFactors.length < 2 : false)}>{!canResearch ? "只读模式" : researchRunning ? "正在运行…" : "运行研究"}</button></header>
+      <header><div><p className="eyebrow">RESEARCH WORKSPACE</p><h1>研究工作台</h1><p>固定数据版本、因子口径与检验参数，一次运行保留完整研究轨迹。</p></div><button onClick={runResearch} disabled={researchRunning || !canResearch || !selected || !!researchValidationError || (researchMode === "single" ? !selectedFactor : researchMode === "composite" ? compositeFactors.length < 2 : false)}>{!canResearch ? "只读模式" : researchRunning ? "正在运行…" : "运行研究"}</button></header>
       {researchValidationError && <div className="notice" role="alert">当前配置不能提交：{researchValidationError}</div>}
       <div className="workspace-step"><span>01</span><div><h2>配置研究</h2><p>先选研究模式与数据版本，再确认样本、分组和成本。</p></div></div>
       <div className="mode-switch" role="group" aria-label="研究模式"><button type="button" aria-pressed={researchMode === "single"} className={researchMode === "single" ? "active" : ""} onClick={() => setResearchMode("single")}>单因子检验</button><button type="button" aria-pressed={researchMode === "composite"} className={researchMode === "composite" ? "active" : ""} onClick={() => setResearchMode("composite")}>多因子组合</button><button type="button" aria-pressed={researchMode === "historical"} className={researchMode === "historical" ? "active" : ""} onClick={() => setResearchMode("historical")}>沪深300历史研究</button></div>
@@ -1111,10 +1200,10 @@ function App() {
       {task?.result?.neutralization && <ExposurePanel data={task.result.neutralization} />}
       {task?.result?.historical_audit && <section className="card historical-audit"><div className="section-title"><div><p className="eyebrow">HISTORICAL AUDIT</p><h2>历史股票池与标签审计</h2></div><strong>沪深300</strong></div><p>以下审计覆盖所选期间，逐日按历史成分及交易状态筛选；下一日收益缺失不填零、不跳至复牌日。以下是研究样本检验，并非真实可成交收益。</p><div className="preview-scroll"><table><thead><tr><th>因子</th><th>候选</th><th>有效信号</th><th>有效收益</th><th>窗口或财务值无效</th><th>次日不可用</th></tr></thead><tbody>{Object.entries(task.result.historical_audit).map(([key, item]) => <tr key={key}><td>{factorName(key)}</td><td>{item.totals.candidate_count ?? 0}</td><td>{item.totals.factor_signal ?? 0}</td><td>{item.totals.valid_return ?? 0}</td><td>{(item.totals.invalid_contiguous_window ?? 0) + (item.totals.financial_unavailable ?? 0)}</td><td>{item.unlabeled_signals.length}</td></tr>)}</tbody></table></div><div className="task-actions"><button onClick={() => downloadHistoricalAudit("daily")}>下载逐日审计 CSV</button><button onClick={() => downloadHistoricalAudit("unlabeled")}>下载无标签信号 CSV</button></div><small>完整逐日计数及无标签信号的证券、日期、因子值和原因也保存在任务结果与复现包中。</small></section>}
     </> : view === "factors" ? <>
-      <header><div><p className="eyebrow">FACTOR CATALOG</p><h1>六个内置因子，统一口径与版本</h1><p>每个因子明确公式、字段依赖和默认窗口，研究任务会固定因子版本。</p></div></header>
+      <header><div><p className="eyebrow">FACTOR CATALOG</p><h1>因子库</h1><p>共 {factors.length} 个内置因子，列出公式、字段依赖和默认窗口，研究任务会固定因子版本。</p></div></header>
       <section className="factor-grid">{factors.map(item => <article className={`card factor-card ${selectedFactor?.id === item.id ? "selected" : ""}`} key={item.id} onClick={() => { setSelectedFactorKey(item.id); if (item.default_lookback) setLookback(item.default_lookback); }}><div className="section-title"><span className="factor-category">{item.category}</span><small>v{item.version}</small></div><h2>{item.name}</h2><p>{item.description}</p><code>{item.formula}</code><div><label>所需字段</label><span>{item.required_columns.join(" · ")}</span></div><button onClick={() => { setResearchMode("single"); setView("research"); }}>用于研究</button></article>)}</section>
     </> : view === "datasets" ? <>
-      <header><div><p className="eyebrow">DATA GOVERNANCE</p><h1>每一次研究，从确定的数据版本开始</h1><p>导入日行情 CSV 或 Parquet，或注册封存的历史数据包，核验后发布为研究输入。</p></div></header>
+      <header><div><p className="eyebrow">DATA GOVERNANCE</p><h1>数据集</h1><p>导入日行情 CSV 或 Parquet，或注册封存的历史数据包，核验后发布为研究输入。</p></div></header>
       {(weekendDatasetAlerts(datasets).length > 0 || calendarDatasetAlerts(datasets).length > 0 || datasets.some(isKnownSyntheticDemo)) &&
         <section className="dataset-alerts" aria-label="数据版本日期提醒">
           <h2>需要核对的日期</h2>
@@ -1135,7 +1224,10 @@ function App() {
       {isAdmin ? <><form className="card upload adapted-upload" onSubmit={uploadDataset}><div><label htmlFor="dataset_key">数据集标识</label><input id="dataset_key" name="dataset_key" required pattern="[a-z][a-z0-9_]{2,49}" placeholder="例如 csi300_daily" /></div><div><label htmlFor="name">显示名称</label><input id="name" name="name" required maxLength={200} placeholder="例如 沪深300日行情" /></div><div><label htmlFor="file">CSV / Parquet 文件</label><input id="file" name="file" type="file" accept=".csv,.parquet,text/csv,application/vnd.apache.parquet" required disabled={loading} onChange={e => { setIsParquet(e.target.files?.[0]?.name.toLowerCase().endsWith(".parquet") ?? false); setUploadIssues([]); if (adapterPreviewAttempted) setAdapterPreviewInvalidated(true); setAdapterPreview(null); }} /></div><label className="adapter-toggle"><input name="normalize_cn_csv" type="checkbox" disabled={isParquet} value="true" /> CSV 字段适配</label><button type="button" className="secondary" onClick={previewAdapter} disabled={loading || isParquet}>适配预览</button><button disabled={loading}>{loading ? "处理中…" : "导入并检查"}</button></form>{adapterPreview && <section className="card adapter-preview"><div className="section-title"><div><p className="eyebrow">CN CSV ADAPTER</p><h2>标准化预览</h2></div><span>{adapterPreview.report.converted_rows} 行 · {adapterPreview.report.source_encoding}</span></div><p>预览原文件 SHA-256：{adapterPreview.source_sha256}</p><div className="mapping-list">{Object.entries(adapterPreview.report.column_mapping).map(([source, target]) => <span key={source}><b>{source}</b> → {target}</span>)}</div>{adapterPreview.report.dropped_columns.length > 0 && <p>未导入字段：{adapterPreview.report.dropped_columns.join("、")}</p>}<div className="preview-scroll"><table><thead><tr>{Object.keys(adapterPreview.preview[0] ?? {}).map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{adapterPreview.preview.map((row, index) => <tr key={index}>{Object.keys(row).map(column => <td key={column}>{row[column]}</td>)}</tr>)}</tbody></table></div><ul>{adapterPreview.report.warnings.map(item => <li key={item}>{item}</li>)}</ul></section>}</> : <div className="notice">当前角色可以查看数据版本，但只有管理员可以导入和发布。</div>}
       {isAdmin && <form className="card bundle-registration" onSubmit={registerHistoricalBundle}><div><p className="eyebrow">SEALED HISTORICAL BUNDLE</p><h2>注册本机历史数据包</h2><small>先将私有包放在 DATA_ROOT 同级的 real/bundles 目录；输入包 ID 注册草稿，核对后再发布。</small></div><label htmlFor="bundle-id">包 ID<input id="bundle-id" value={bundleId} onChange={event => setBundleId(event.target.value)} placeholder="hs300_2024_…" pattern="hs300_(2024|2020_2025)_[0-9a-f]{16}" required /></label><button disabled={loading}>{loading ? "校验中…" : "注册历史包"}</button></form>}
       {isAdmin && <p className="notice">CSV 和 Parquet 导入后保留源文件，另存标准行情快照。Parquet 请使用标准字段 trade_date、symbol、close，证券代码须为字符串。</p>}
-      <section className="dataset-list">{datasets.map(item => <article className="card dataset" key={item.id}><div className="section-title"><div><p className="eyebrow">{item.dataset_key}</p><h2>{item.name}</h2></div><span className={`status ${item.status === "published" ? "success" : "idle"}`}>{item.status === "published" ? "已发布" : "草稿"}</span></div><div className="dataset-stats"><span><b>{item.row_count}</b> 行</span><span><b>{item.symbol_count}</b> 只证券</span><span><b>{item.start_date ?? "—"}</b> 起始</span><span><b>{item.end_date ?? "—"}</b> 结束</span></div><div className="quality-summary">{isHistoricalDataset(item) ? <><span><b>{item.quality_report.verified_files ?? "—"}</b>已校验文件</span><span><b>{item.quality_report.member_trading_days ?? "—"}</b>历史成员日</span><span><b>整包摘要</b>非逐字段质量检查</span></> : <><span><b>{item.quality_report.columns?.length ?? 3}</b>字段</span><span><b>{Object.values(item.quality_report.missing_counts ?? {}).reduce((sum, value) => sum + value, 0)}</b>缺失单元格</span><span><b>{item.quality_report.valid === false ? "异常" : "通过"}</b>质量检查</span><span><b>{item.quality_report.internal_calendar_gap_count ?? "—"}</b>活跃期缺日</span></>}</div>{!isHistoricalDataset(item) && (item.quality_report.internal_calendar_gap_count ?? 0) > 0 && <p className="notice">推断日历中有 {item.quality_report.symbols_with_internal_calendar_gaps} 只证券在自身首末记录之间合计缺少 {item.quality_report.internal_calendar_gap_count} 个证券日；可能涉及停牌或源数据缺行，非导入错误。</p>}<p className="checksum">{isHistoricalDataset(item) ? "清单" : "数据版本"} SHA-256 · {item.checksum}</p>
+      <section className="card task-filters"><label>检索数据集<input type="search" placeholder="名称、标识或版本" value={datasetQuery} onChange={e => setDatasetQuery(e.target.value)} /></label>
+        <label>发布状态<select value={datasetStatus} onChange={e => setDatasetStatus(e.target.value)}><option value="all">全部状态</option><option value="published">已发布</option><option value="draft">草稿</option></select></label>
+        <span role="status">显示 {filteredDatasets.length}/{datasets.length} 个版本</span></section>
+      <section className="dataset-list">{!filteredDatasets.length && <div className="card empty">{datasets.length ? "没有匹配的版本，请调整名称或发布状态。" : "暂无数据版本。"}</div>}{filteredDatasets.map(item => <article className="card dataset" key={item.id}><div className="section-title"><div><p className="eyebrow">{item.dataset_key}</p><h2>{item.name}</h2></div><span className={`status ${item.status === "published" ? "success" : "idle"}`}>{item.status === "published" ? "已发布" : "草稿"}</span></div><div className="dataset-stats"><span><b>{item.row_count}</b> 行</span><span><b>{item.symbol_count}</b> 只证券</span><span><b>{item.start_date ?? "—"}</b> 起始</span><span><b>{item.end_date ?? "—"}</b> 结束</span></div><div className="quality-summary">{isHistoricalDataset(item) ? <><span><b>{item.quality_report.verified_files ?? "—"}</b>已校验文件</span><span><b>{item.quality_report.member_trading_days ?? "—"}</b>历史成员日</span><span><b>整包摘要</b>非逐字段质量检查</span></> : <><span><b>{item.quality_report.columns?.length ?? 3}</b>字段</span><span><b>{Object.values(item.quality_report.missing_counts ?? {}).reduce((sum, value) => sum + value, 0)}</b>缺失单元格</span><span><b>{item.quality_report.valid === false ? "异常" : "通过"}</b>质量检查</span><span><b>{item.quality_report.internal_calendar_gap_count ?? "—"}</b>活跃期缺日</span></>}</div>{!isHistoricalDataset(item) && (item.quality_report.internal_calendar_gap_count ?? 0) > 0 && <p className="notice">推断日历中有 {item.quality_report.symbols_with_internal_calendar_gaps} 只证券在自身首末记录之间合计缺少 {item.quality_report.internal_calendar_gap_count} 个证券日；可能涉及停牌或源数据缺行，非导入错误。</p>}<p className="checksum">{isHistoricalDataset(item) ? "清单" : "数据版本"} SHA-256 · {item.checksum}</p>
         {item.quality_report.market_exposures && <ExposureAudit audit={item.quality_report.market_exposures} />}
         {item.quality_report.adapter_report?.source_sha256 && <p className="checksum">适配前原文件 SHA-256 · {item.quality_report.adapter_report.source_sha256}</p>}
         {isAdmin && <div className="dataset-history">
@@ -1166,32 +1258,43 @@ function App() {
         </>}
         <h3>{isHistoricalDataset(item) ? "清单项目" : `行情预览 · ${datasetPreview.preview_count} / ${datasetPreview.total_rows} 行`}</h3><div className="preview-scroll"><table><thead><tr>{datasetPreview.columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{datasetPreview.rows.map((row, index) => <tr key={index}>{datasetPreview.columns.map(column => <td key={column}>{row[column] || <em>空</em>}</td>)}</tr>)}</tbody></table></div>{datasetPreview.truncated && <small>仅展示前 {datasetPreview.preview_count} 行，共 {datasetPreview.total_rows} 行。</small>}</div>}</article>)}{!datasets.length && <div className="empty card">尚无数据版本。</div>}</section>
     </> : view === "tasks" ? <>
-      <header><div><p className="eyebrow">RUN REGISTRY</p><h1>每次运行都有状态，也有来路</h1><p>查看任务进度、失败原因、版本绑定与不可变研究结果。运行中每 2 秒刷新，全部结束后每 30 秒刷新。</p></div><button onClick={() => loadTasks().catch(error => setNotice(String(error)))} disabled={loading}>刷新任务</button></header>
+      <header><div><p className="eyebrow">RUN REGISTRY</p><h1>任务中心</h1><p>查看任务进度、失败原因、版本绑定与不可变研究结果。运行中每 2 秒刷新，全部结束后每 30 秒刷新。</p></div><button onClick={() => loadTasks().catch(error => setNotice(String(error)))} disabled={loading}>刷新任务</button></header>
       <section className="card task-filters"><label>检索任务<input type="search" value={taskQuery} onChange={event => setTaskQuery(event.target.value)} placeholder="Run ID 或研究名称" /></label><label>任务状态<select value={taskStatusFilter} onChange={event => setTaskStatusFilter(event.target.value as TaskStatusFilter)}><option value="all">全部状态</option><option value="success">成功</option><option value="running">运行中</option><option value="pending">等待中</option><option value="failed">失败</option><option value="cancelled">已取消</option></select></label><span aria-live="polite">显示 {visibleTasks.length}/{tasks.length} 项任务</span></section>
       <section className="task-layout">
-        <div className="card task-list">{visibleTasks.map(item => <button key={item.id} className={selectedTask?.id === item.id ? "selected" : ""} onClick={() => setSelectedTaskId(item.id)}><span className={`status ${item.status}`}>{statusLabel(item.status)}</span><strong>{item.experiment_name ?? "研究任务"}</strong><small>{formatTime(item.queued_at)}</small><i><b style={{width: `${item.progress ?? 0}%`}} /></i></button>)}{!tasks.length ? <div className="empty">尚无研究任务。</div> : !visibleTasks.length && <div className="empty">没有符合检索和状态条件的任务。</div>}</div>
-        <div className="card task-detail">{selectedTask ? <><div className="section-title"><div><p className="eyebrow">RUN · {selectedTask.id.slice(0, 8)}</p><h2>{selectedTask.experiment_name}</h2></div><div className="task-actions"><span className={`status ${selectedTask.status}`}>{statusLabel(selectedTask.status)}</span><button onClick={downloadReproducibilityBundle}>下载复现包</button>
+        <div className="card task-list">{visibleTasks.map(item => <button key={item.id} className={selectedTask?.id === item.id ? "selected" : ""} aria-pressed={selectedTask?.id === item.id} onClick={() => { setSelectedTaskId(item.id); revealDetail(".task-detail"); }}><span className={`status ${item.status}`}>{statusLabel(item.status)}</span><strong>{item.experiment_name ?? "研究任务"}</strong><small>{item.id.slice(0,8)} · {formatTime(item.queued_at)}</small><i><b style={{width: `${item.progress ?? 0}%`}} /></i></button>)}{!tasks.length ? <div className="empty" role="status">{listLoading ? "正在加载任务…" : "尚无研究任务。"}</div> : !visibleTasks.length && <div className="empty">没有符合检索和状态条件的任务。</div>}</div>
+        <div className="card task-detail" key={selectedTask?.id}>{selectedTask ? <><div className="section-title"><div><p className="eyebrow">RUN · {selectedTask.id.slice(0, 8)}</p><h2>{selectedTask.experiment_name}</h2></div><div className="task-actions"><span className={`status ${selectedTask.status}`}>{statusLabel(selectedTask.status)}</span><button onClick={downloadReproducibilityBundle}>下载复现包</button>
           {canResearch && selectedTask.observation_parquet && <button className="secondary" title={"信号日期、证券代码、因子值和次日收益。组合另含各成分原始信号 · SHA-256 "+selectedTask.observation_parquet.sha256} onClick={()=>downloadMatrix(selectedTask)}>下载因子矩阵 · Parquet（{selectedTask.observation_parquet.rows.toLocaleString()} 行）</button>}{selectedTask.status === "success" && <button onClick={openSelectedTaskReport}>查看同 Run 报告</button>}{canResearch && (selectedTask.status === "pending" || selectedTask.status === "running") && <button onClick={() => taskAction("cancel")} disabled={loading || Boolean(selectedTask.cancellation_requested_at)}>{selectedTask.cancellation_requested_at ? "等待取消" : "取消任务"}</button>}{canResearch && (selectedTask.status === "failed" || selectedTask.status === "cancelled") && <button onClick={() => taskAction("retry")} disabled={loading}>重新运行</button>}</div></div>
           {selectedTask.error_summary && <p className="error">{selectedTask.error_summary}</p>}
-          <div className="repro-grid"><span><label>数据版本</label><b>{selectedTask.dataset_version}</b><small>{selectedTask.dataset_version_id}</small></span><span><label>因子版本</label><b>{selectedTask.factor_version}</b><small>{selectedTask.factor_version_id}</small></span><span><label>代码版本</label><b>{selectedTask.code_version}</b><small>实验创建时固定</small></span><span><label>执行时间</label><b>{formatTime(selectedTask.started_at)}</b><small>结束：{formatTime(selectedTask.finished_at)}</small></span></div>
-          <h3>研究参数</h3><pre>{JSON.stringify(selectedTask.parameters, null, 2)}</pre>
-          {selectedTask.result && <div className="task-actions task-series-export"><button className="secondary" onClick={() => saveBlobAsFile(new Blob([icSeriesCsv(selectedTask.id, selectedTask.result!.ic_series)], { type: "text/csv;charset=utf-8" }), icSeriesFilename(selectedTask.id))}>下载每日 IC CSV</button><button className="secondary" onClick={() => downloadLongShort(selectedTask.id, selectedTask.result!)}>下载多空逐日 CSV</button><button className="secondary" onClick={() => downloadGroupNav(selectedTask.id, selectedTask.result!)}>下载各组逐日净值 CSV</button><small>按各自有效日期导出原值，空值不补零；与当前 Run 的复现包同源。</small></div>}
-          {selectedTask.result?.composite?.screening && <ScreeningPanel dynamic={selectedTask.result.walk_forward?.weighting==="rolling_screen"} data={selectedTask.result.composite.screening}/>}
-          {selectedTask.result && <AnnualPanel result={selectedTask.result} />}
-          {selectedTask.result && <details className="task-series-charts" key={selectedTask.id}><summary>查看此 Run 的逐日曲线</summary><p>仅回看该 Run 保存的 IC、多空和各组净值；毛／成本后口径与上方下载文件一致，不重新运行研究。</p><SavedSeriesCharts runId={selectedTask.id} result={selectedTask.result} onDownloadLongShort={downloadLongShort} onDownloadGroupNav={downloadGroupNav} showActions={false} includeDistribution={false} /></details>}
           {selectedTask.result && <><div className="compact-metrics"><span><label>有效观测</label><b>{selectedTask.result.coverage}</b></span><span><label>IC均值</label><b>{number(selectedTask.result.ic_mean)}</b></span><span><label>Rank IC</label><b>{number(selectedTask.result.rank_ic_mean)}</b></span><span><label>ICIR</label><b>{number(selectedTask.result.icir)}</b></span><span><label>毛多空收益</label><b>{number(selectedTask.result.long_short_total_return, true)}</b></span><span><label>成本后多空收益</label><b>{number(selectedTask.result.long_short_net_total_return, true)}</b></span></div><h3>分组平均收益</h3><div className="bars">{selectedTask.result.group_returns.map(item => <div className="bar-row" key={item.group}><span>Q{item.group}</span><div><i style={{width: `${Math.min(100, Math.abs(item.mean_return) * 4000 + 8)}%`}} /></div><strong>{number(item.mean_return, true)}</strong></div>)}</div></>}
-          {selectedTask.result?.execution && <ExecutionPanel data={selectedTask.result.execution} runId={selectedTask.id} />}
-          {selectedTask.result?.portfolio_risk && <RiskPanel key={"risk-" + selectedTask.id} runId={selectedTask.id} risk={selectedTask.result.portfolio_risk} rolling={!!selectedTask.result.walk_forward} />}
-          {selectedTask.result?.walk_forward && <RollingPanel runId={selectedTask.id} plan={selectedTask.result.walk_forward} net={selectedTask.result.long_short_net_total_return} factorName={factorName} />}
-          {selectedTask.result?.composite && <section className="task-component-ic"><p>该 Run 的多因子共同样本：{selectedTask.result.composite.common_coverage} 条证券×日期观测。</p>{selectedTask.result.composite.component_ic?.length ? <div className="task-actions"><button className="secondary" onClick={() => saveBlobAsFile(new Blob([componentIcCsv(selectedTask.id, selectedTask.result!.composite!.common_coverage, selectedTask.result!.composite!.component_ic!)], { type: "text/csv;charset=utf-8" }), componentIcFilename(selectedTask.id))}>下载成分 IC CSV</button>{selectedTask.result.composite.component_ic?.every(row => row.daily?.length === row.signal_date_count) && selectedTask.result.composite.component_ic.length > 0 ? <button className="secondary" onClick={() => saveBlobAsFile(new Blob([componentIcDailyCsv(selectedTask.id, selectedTask.result!.composite!.component_ic!)], { type: "text/csv;charset=utf-8" }), componentIcDailyFilename(selectedTask.id))}>下载逐日成分 IC CSV</button> : null}</div> : null}<ComponentIcTable rows={selectedTask.result.composite.component_ic} factorName={factorName} /><ComponentDailyIcPanel key={selectedTask.id} runId={selectedTask.id} rows={selectedTask.result.composite.component_ic ?? []} factorName={factorName} /></section>}
-          {visibleTaskConclusion && <section className={`conclusion ${visibleTaskConclusion.grade}`}><div className="section-title"><div><p className="eyebrow">RULE-BASED DRAFT · v{visibleTaskConclusion.method.version}</p><h3>结构化研究结论</h3></div><span>{visibleTaskConclusion.grade}</span></div><strong>{visibleTaskConclusion.headline}</strong><div className="conclusion-columns"><div><h3>支持证据</h3><ul>{visibleTaskConclusion.evidence.map(item => <li key={item}>{item}</li>)}</ul></div><div><h3>限制条件</h3><ul>{visibleTaskConclusion.limitations.map(item => <li key={item}>{item}</li>)}</ul></div><div><h3>建议下一步</h3><ol>{visibleTaskConclusion.next_steps.map(item => <li key={item}>{item}</li>)}</ol></div></div><small>{visibleTaskConclusion.disclaimer}</small></section>}
+          {visibleTaskConclusion && <section className={`conclusion ${visibleTaskConclusion.grade}`}><div className="section-title"><div><p className="eyebrow">RULE-BASED DRAFT · v{visibleTaskConclusion.method.version}</p><h3>结构化研究结论</h3></div><span>{visibleTaskConclusion.grade}</span></div><strong>{visibleTaskConclusion.headline}</strong><details><summary>查看支持证据、限制条件与后续建议</summary><div className="conclusion-columns"><div><h3>支持证据</h3><ul>{visibleTaskConclusion.evidence.map(item => <li key={item}>{item}</li>)}</ul></div><div><h3>限制条件</h3><ul>{visibleTaskConclusion.limitations.map(item => <li key={item}>{item}</li>)}</ul></div><div><h3>建议下一步</h3><ol>{visibleTaskConclusion.next_steps.map(item => <li key={item}>{item}</li>)}</ol></div></div></details><small>{visibleTaskConclusion.disclaimer}</small></section>}
+          <details className="fold"><summary>数据、因子与代码版本 · 执行时间</summary><div className="repro-grid"><span><label>数据版本</label><b>{selectedTask.dataset_version}</b><small>{selectedTask.dataset_version_id}</small></span><span><label>因子版本</label><b>{selectedTask.factor_version}</b><small>{selectedTask.factor_version_id}</small></span><span><label>代码版本</label><b>{selectedTask.code_version}</b><small>实验创建时固定</small></span><span><label>执行时间</label><b>{formatTime(selectedTask.started_at)}</b><small>结束：{formatTime(selectedTask.finished_at)}</small></span></div></details>
+          {detailId && !selectedTask.result && (detailError === detailId
+            ? <div role="alert">结果加载失败 <button onClick={() => setRetryDetail(n => n + 1)}>重试</button></div>
+            : <p role="status">正在加载研究结果…</p>)}
+          <details className="fold" key={"params"+selectedTask.id}><summary>研究参数</summary><pre>{JSON.stringify(selectedTask.parameters, null, 2)}</pre></details>
+          {selectedTask.result && <div className="task-actions task-series-export"><button className="secondary" onClick={() => saveBlobAsFile(new Blob([icSeriesCsv(selectedTask.id, selectedTask.result!.ic_series)], { type: "text/csv;charset=utf-8" }), icSeriesFilename(selectedTask.id))}>下载每日 IC CSV</button><button className="secondary" onClick={() => downloadLongShort(selectedTask.id, selectedTask.result!)}>下载多空逐日 CSV</button><button className="secondary" onClick={() => downloadGroupNav(selectedTask.id, selectedTask.result!)}>下载各组逐日净值 CSV</button><small>按各自有效日期导出原值，空值不补零；与当前 Run 的复现包同源。</small></div>}
+          {selectedTask.result?.composite?.screening && <Fold title="因子筛选与边际贡献" key={"ScreeningPanel"+selectedTask.id}><ScreeningPanel dynamic={selectedTask.result.walk_forward?.weighting==="rolling_screen"} data={selectedTask.result.composite.screening}/></Fold>}
+          {selectedTask.result && <AnnualPanel result={selectedTask.result} />}
+          {selectedTask.result && <Fold title="逐日 IC、多空收益与分组净值" key={selectedTask.id}><p>仅回看该 Run 保存的 IC、多空和各组净值；毛／成本后口径与上方下载文件一致，不重新运行研究。</p><SavedSeriesCharts runId={selectedTask.id} result={selectedTask.result} onDownloadLongShort={downloadLongShort} onDownloadGroupNav={downloadGroupNav} showActions={false} includeDistribution={false} /></Fold>}
+          {selectedTask.result?.execution && <Fold title="交易回测与成交明细" key={"ExecutionPanel"+selectedTask.id}><ExecutionPanel data={selectedTask.result.execution} runId={selectedTask.id} /></Fold>}
+          {selectedTask.result?.portfolio_risk && <Fold title="组合风险分析" key={"RiskPanel"+selectedTask.id}><RiskPanel key={"risk-" + selectedTask.id} runId={selectedTask.id} risk={selectedTask.result.portfolio_risk} rolling={!!selectedTask.result.walk_forward} /></Fold>}
+          {selectedTask.result?.walk_forward && <Fold title="滚动训练与样本外验证" key={"RollingPanel"+selectedTask.id}><RollingPanel runId={selectedTask.id} plan={selectedTask.result.walk_forward} net={selectedTask.result.long_short_net_total_return} factorName={factorName} /></Fold>}
+          {selectedTask.result?.composite && <Fold title="成分因子 IC 与共同样本"><section className="task-component-ic"><p>该 Run 的多因子共同样本：{selectedTask.result.composite.common_coverage} 条证券×日期观测。</p>{selectedTask.result.composite.component_ic?.length ? <div className="task-actions"><button className="secondary" onClick={() => saveBlobAsFile(new Blob([componentIcCsv(selectedTask.id, selectedTask.result!.composite!.common_coverage, selectedTask.result!.composite!.component_ic!)], { type: "text/csv;charset=utf-8" }), componentIcFilename(selectedTask.id))}>下载成分 IC CSV</button>{selectedTask.result.composite.component_ic?.every(row => row.daily?.length === row.signal_date_count) && selectedTask.result.composite.component_ic.length > 0 ? <button className="secondary" onClick={() => saveBlobAsFile(new Blob([componentIcDailyCsv(selectedTask.id, selectedTask.result!.composite!.component_ic!)], { type: "text/csv;charset=utf-8" }), componentIcDailyFilename(selectedTask.id))}>下载逐日成分 IC CSV</button> : null}</div> : null}<ComponentIcTable rows={selectedTask.result.composite.component_ic} factorName={factorName} /><ComponentDailyIcPanel key={selectedTask.id} runId={selectedTask.id} rows={selectedTask.result.composite.component_ic ?? []} factorName={factorName} /></section></Fold>}
           <h3>执行日志</h3><div className="run-logs">{visibleTaskLogs?.map(item => <div className={item.level} key={item.id}><time>{formatTime(item.created_at)}</time><b>{item.event}</b><span>{item.message}</span></div>)}{visibleTaskLogs === null ? <div className="empty">正在加载日志…</div> : visibleTaskLogs.length === 0 && <div className="empty">暂无日志。</div>}</div>
         </> : <div className="empty">从左侧选择一项任务查看详情。</div>}</div>
       </section>
-      {!!selectedTask?.result?.daily_coverage?.length && <DailyCoverageTable key={selectedTask.id} runId={selectedTask.id} rows={selectedTask.result.daily_coverage} candidateCoverage={selectedTask.result.candidate_coverage} coverage={selectedTask.result.coverage} coverageRatio={selectedTask.result.coverage_ratio} zeroObservationDays={selectedTask.result.zero_observation_days} />}
+      {!!selectedTask?.result?.daily_coverage?.length && <Fold title="每日样本覆盖" key={"DailyCoverageTable"+selectedTask.id}><DailyCoverageTable key={selectedTask.id} runId={selectedTask.id} rows={selectedTask.result.daily_coverage} candidateCoverage={selectedTask.result.candidate_coverage} coverage={selectedTask.result.coverage} coverageRatio={selectedTask.result.coverage_ratio} zeroObservationDays={selectedTask.result.zero_observation_days} /></Fold>}
     </> : view === "comparisons" ? <>
-      <header><div><p className="eyebrow">EXPERIMENT COMPARISON</p><h1>让历史实验在同一张表里说话</h1><p>选择 2–6 个成功任务；首个选择作为差值基准，系统会检查数据版本、分组数和共同日期。空闲时每 30 秒刷新候选。</p></div><div className="task-actions"><button className="secondary" onClick={() => loadTasks()}>刷新候选</button><button onClick={runComparison} disabled={comparisonLoading || comparisonRunIds.length < 2}>{comparisonLoading ? "对比中…" : `生成对比（${comparisonRunIds.length}）`}</button></div></header>
-      <section className="comparison-picker card">{tasks.filter(item => item.status === "success" && item.result).map(item => <label key={item.id} className={comparisonRunIds.includes(item.id) ? "selected" : ""}><input type="checkbox" checked={comparisonRunIds.includes(item.id)} onChange={() => toggleComparisonRun(item.id)} disabled={!comparisonRunIds.includes(item.id) && comparisonRunIds.length >= 6} /><span><b>{item.experiment_name}</b><small>{factorName(String(item.parameters?.factor ?? ""))} · {comparisonDatasetLabel(item.dataset_version, item.dataset_version_id)} · {formatTime(item.finished_at)}</small></span></label>)}{comparisonCandidateHint(tasks, comparisonCandidatesLoading) && <div className="empty">{comparisonCandidateHint(tasks, comparisonCandidatesLoading)}</div>}</section>
+      <header><div><p className="eyebrow">EXPERIMENT COMPARISON</p><h1>实验对比</h1><p>选择 2–6 个成功任务；首个选择作为差值基准，系统会检查数据版本、分组数和共同日期。空闲时每 30 秒刷新候选。</p></div><div className="task-actions"><button className="secondary" onClick={() => loadTasks().catch(error => setNotice(String(error)))}>刷新候选</button><button onClick={runComparison} disabled={comparisonLoading || comparisonRunIds.length < 2}>{comparisonLoading ? "对比中…" : `生成对比（${comparisonRunIds.length}）`}</button></div></header>
+      <section className="card task-filters"><label>检索候选任务<input type="search" placeholder="Run ID 或研究名称" value={candidateQuery} onChange={e => setCandidateQuery(e.target.value)} /></label>
+        <span role="status">匹配 {candidates.length} 项 · 已选 {comparisonRunIds.length}/6</span>
+        <button className="secondary" disabled={!candidateQuery} onClick={() => setCandidateQuery("")}>清除检索</button></section>
+      {!!comparisonRunIds.length && <div className="selection-strip" aria-label="已选对比任务">
+        {comparisonRunIds.map((id,index) => <button key={id} className="secondary"
+          title={tasks.find(t => t.id === id)?.experiment_name} aria-label={"移除任务 " + id.slice(0,8)}
+          onClick={() => toggleComparisonRun(id)}>{index ? "对照" : "基准"} · {id.slice(0,8)} ×</button>)}
+      </div>}
+      <section className="comparison-picker card">{candidateQuery && !candidates.length && <div className="empty">未找到匹配任务，已选项仍保留。</div>}{candidates.map(item => <label key={item.id} className={comparisonRunIds.includes(item.id) ? "selected" : ""}><input type="checkbox" checked={comparisonRunIds.includes(item.id)} onChange={() => toggleComparisonRun(item.id)} disabled={!comparisonRunIds.includes(item.id) && comparisonRunIds.length >= 6} /><span><b>{item.experiment_name}</b><small>{factorName(String(item.parameters?.factor ?? ""))} · {comparisonDatasetLabel(item.dataset_version, item.dataset_version_id)} · {formatTime(item.finished_at)}</small></span></label>)}{comparisonCandidateHint(tasks, comparisonCandidatesLoading) && <div className="empty">{comparisonCandidateHint(tasks, comparisonCandidatesLoading)}</div>}</section>
       {comparison && <><section className={`comparison-summary card ${comparison.comparable ? "ready" : "warning"}`}><div><p className="eyebrow">COMPARABILITY CHECK</p><h2>{comparison.comparable ? "所列口径检查通过，仍属描述性回溯" : "存在口径差异，请谨慎解释"}</h2></div><span>共同 IC 日期 <b>{comparison.common_ic_date_count}</b> · 共同多空分组日期 <b>{comparison.common_group_date_count}</b></span><div className="comparison-downloads"><button onClick={() => downloadComparison("csv")} disabled={comparisonLoading}>下载 CSV</button><button onClick={() => downloadComparison("html")} disabled={comparisonLoading}>下载 HTML 报告</button><button onClick={downloadComparisonJson} disabled={comparisonLoading}>下载 JSON 快照</button></div>{comparison.warnings.map(message => <p key={message}>{message}</p>)}</section><section className="card comparison-table"><div className="preview-scroll"><table><thead><tr><th>指标（原始全区间）</th>{comparison.items.map((item, index) => <th key={item.run_id}>{item.experiment_name}<small>{index === 0 ? "基准" : factorName(item.factor)}</small></th>)}</tr></thead><tbody>{comparisonMetrics.map(([key, label, percent]) => <tr key={key}><th>{label}</th>{comparison.items.map((item, index) => <td key={item.run_id}><b>{key === "coverage" ? item.metrics[key] ?? "—" : number(item.metrics[key], percent)}</b>{index > 0 && <small>较基准 {comparisonDelta(item.delta_from_baseline[key], key === "coverage" ? "count" : percent ? "percent" : "decimal")}</small>}</td>)}</tr>)}</tbody></table></div></section><section className="card comparison-table"><h2>验证期 IC 摘要</h2><p>仅展示已保存的时间切分结果；未切分任务显示为缺失。原始排名不是验证期排名，也不代表同股票样本或验证期收益。{comparison.common_validation_ic_date_count !== null && `共同验证期有效 IC 日：${comparison.common_validation_ic_date_count}。`}</p><div className="preview-scroll"><table><thead><tr><th>验证期</th>{comparison.items.map(item => <th key={item.run_id}>{item.experiment_name}</th>)}</tr></thead><tbody><tr><th>起始日</th>{comparison.items.map(item => <td key={item.run_id}>{item.validation_start_date ?? "—"}</td>)}</tr>{([ ["valid_ic_dates", "有效 IC 日", false], ["ic_mean", "IC 均值", false], ["rank_ic_mean", "Rank IC", false], ["icir", "ICIR", false], ["ic_positive_ratio", "IC 为正", true] ] as const).map(([key, label, percent]) => <tr key={key}><th>{label}</th>{comparison.items.map(item => <td key={item.run_id}>{key === "valid_ic_dates" ? item.validation_ic?.[key] ?? "—" : number(item.validation_ic?.[key], percent)}</td>)}</tr>)}</tbody></table></div></section><section className="comparison-rankings">{Object.entries(comparison.rankings).map(([metric, runIds]) => <article className="card" key={metric}><label>{comparisonMetrics.find(item => item[0] === metric)?.[1] ?? metric} 原始排名</label>{runIds.map((id, index) => { const item = comparison.items.find(value => value.run_id === id); return <span key={id}><b>{index + 1}</b>{item?.experiment_name}</span>; })}</article>)}</section></>}
       {comparison && <div className="notice">共同日期摘要只对齐有效 IC 日期；下方严格样本摘要进一步对齐证券×日期，并在交集截面重算 IC。两者均不重算多空收益或换手；原始指标及排名仍采用各任务全区间。</div>}
       {comparison && <section className="card comparison-table"><h2>共同日期 IC 摘要</h2><p>共同有效 IC 日 {comparison.common_ic_date_count} 天；Rank IC 空值另行排除。</p><div className="preview-scroll"><table><thead><tr><th>指标</th>{comparison.items.map(item => <th key={item.run_id}>{item.experiment_name}</th>)}</tr></thead><tbody>{([ ["ic_mean", "IC 均值", false], ["rank_ic_mean", "Rank IC", false], ["icir", "ICIR", false], ["ic_positive_ratio", "IC 为正", true] ] as const).map(([key, label, percent]) => <tr key={key}><th>{label}</th>{comparison.items.map(item => <td key={item.run_id}>{number(item.common_date_ic[key], percent)}</td>)}</tr>)}<tr><th>Rank IC 有效日</th>{comparison.items.map(item => <td key={item.run_id}>{item.common_date_ic.rank_ic_valid_dates}</td>)}</tr></tbody></table></div></section>}
@@ -1203,18 +1306,18 @@ function App() {
       {comparison && <section className="card comparison-table" style={{marginTop: 16}}><h2>实际研究口径</h2><p className="comparison-scroll-hint">表格可左右滚动，查看完整数据身份与研究口径。</p><div className="preview-scroll"><table><thead><tr><th>任务</th><th>数据版本</th><th>IC日期范围</th><th>证券筛选</th><th>价格口径</th><th>预处理</th><th>代码版本</th></tr></thead><tbody>{comparison.items.map(item => <tr key={item.run_id}><td>{item.experiment_name}<small>{item.run_id.slice(0, 8)}</small></td><td>{item.dataset_version}<small className="comparison-dataset-id">{item.dataset_version_id}</small><small className="comparison-dataset-id">SHA-256 {item.dataset_checksum_sha256}</small></td><td>{item.ic_start_date ?? "—"} 至 {item.ic_end_date ?? "—"}<small>{item.ic_date_count} 个有效截面</small></td><td>{item.sample_symbols.length ? item.sample_symbols.join(", ") : "数据集全部证券"}</td><td>{item.price_basis === "factor_adjusted" ? "close × adj_factor" : "导入的 close"}</td><td>{item.preprocessing.winsorize ? `MAD ${item.preprocessing.mad_scale}倍` : "不去极值"}<small>{item.preprocessing.standardize ? "Z-score标准化" : "不标准化"}</small><small>{controlNames[item.preprocessing.neutralization ?? "none"]}</small></td><td>{item.code_version}</td></tr>)}</tbody></table></div></section>}
       {comparison && <section className="card comparison-table" style={{marginTop: 16}}><h2>数据来源性质</h2><p>来源类别只说明进入平台的方式，不证明市场数据真实性、使用许可或披露时点。</p>{comparison.items.map(item => <p key={item.run_id}>{item.experiment_name} · {comparisonSourceLabel(item.dataset_source_kind)}{item.dataset_source_kind === "bundled_demo" ? "；结果仅用于功能验收" : ""}</p>)}</section>}
     </> : view === "users" && isAdmin ? <>
-      <header><div><p className="eyebrow">ACCESS CONTROL</p><h1>少量研究人员账号管理</h1><p>由管理员创建账号、分配角色并控制启停；平台不开放自行注册。</p></div></header>
-      <form className="card user-create" onSubmit={createPlatformUser}><div><label>用户名</label><input name="username" required pattern="[A-Za-z][A-Za-z0-9_]+" minLength={3} placeholder="researcher2" /></div><div><label>显示名称</label><input name="display_name" required placeholder="研究员二号" /></div><div><label>初始密码</label><input name="password" type="password" required minLength={10} placeholder="至少10位" /></div><div><label>角色</label><select name="role" defaultValue="researcher"><option value="researcher">研究员</option><option value="viewer">只读用户</option><option value="admin">管理员</option></select></div><button disabled={loading}>创建账号</button></form>
+      <header><div><p className="eyebrow">ACCESS CONTROL</p><h1>用户管理</h1><p>由管理员创建账号、分配角色并控制启停；平台不开放自行注册。</p></div></header>
+      <form className="card user-create" onSubmit={createPlatformUser}><div><label>用户名</label><input name="username" autoComplete="username" required pattern="[A-Za-z][A-Za-z0-9_]+" minLength={3} placeholder="researcher2" /></div><div><label>显示名称</label><input name="display_name" required placeholder="研究员二号" /></div><div><label>初始密码</label><input name="password" type="password" autoComplete="new-password" required minLength={10} placeholder="至少10位" /></div><div><label>角色</label><select name="role" defaultValue="researcher"><option value="researcher">研究员</option><option value="viewer">只读用户</option><option value="admin">管理员</option></select></div><button disabled={loading}>创建账号</button></form>
       <section className="card user-table"><div className="user-row heading"><span>用户</span><span>角色</span><span>状态</span><span>创建时间</span><span>操作</span></div>{users.map(item => <div className="user-row" key={item.id}><span><b>{item.display_name}</b><small>{item.username}</small></span><span><select value={item.role} disabled={loading || item.id === user.id} onChange={event => updatePlatformUser(item.id, { role: event.target.value })}><option value="admin">管理员</option><option value="researcher">研究员</option><option value="viewer">只读用户</option></select></span><span><i className={item.is_active ? "active" : "disabled"}>{item.is_active ? "已启用" : "已停用"}</i></span><span><small>{formatTime(item.created_at)}</small></span><span><button disabled={loading || item.id === user.id} onClick={() => updatePlatformUser(item.id, { is_active: !item.is_active })}>{item.is_active ? "停用" : "启用"}</button></span></div>)}</section>
     </> : <>
-      <header><div><p className="eyebrow">REPORT ARCHIVE</p><h1>把结构化结果变成可交付报告</h1><p>每份报告对应一次研究任务。可在线预览，或下载附有数据来源说明的 HTML 文件离线阅读。列表每 30 秒自动刷新，也可手动刷新。</p></div><div className="task-actions"><button className="secondary" onClick={() => loadReports().catch(error => setNotice(String(error)))}>刷新报告</button>{selectedReport && <button className="download" onClick={downloadReport}>下载披露版HTML</button>}</div></header>
+      <header><div><p className="eyebrow">REPORT ARCHIVE</p><h1>报告中心</h1><p>每份报告对应一次研究任务。可在线预览，或下载附有数据来源说明的 HTML 文件离线阅读。列表每 30 秒自动刷新，也可手动刷新。</p></div><div className="task-actions"><button className="secondary" onClick={() => loadReports().catch(error => setNotice(String(error)))}>刷新报告</button>{selectedReport && <button className="download" onClick={downloadReport}>下载披露版HTML</button>}</div></header>
       {isKnownSyntheticDemo(selectedReportDataset) && <div className="notice" role="note">当前报告对应内置合成演示数据，按工作日生成且含公告休市日行情；仅用于功能验收，不能作为真实市场证据。历史归档 HTML 按原始校验和提供，未被改写。</div>}
       {importedCsvProvenanceNotice(selectedReportDataset) && <div className="notice" role="note">当前报告对应的{importedCsvProvenanceNotice(selectedReportDataset)}归档 HTML 保持原始字节，下载交付副本会附加当前披露。</div>}
       {selectedReportDataset && !isKnownSyntheticDemo(selectedReportDataset) && (selectedReportDataset.quality_report.weekend_row_count ?? 0) > 0 && <div className="notice" role="alert">当前报告的数据版本含周末日期行情；请先核对源文件。历史归档 HTML 未改写。</div>}
       {reportCalendarNotice && <div className="notice" role="alert">{reportCalendarNotice}</div>}
       <section className="card task-filters"><label>检索报告<input type="search" value={reportQuery} onChange={event => setReportQuery(event.target.value)} placeholder="Run ID 或研究名称" /></label><span aria-live="polite">显示 {visibleReports.length}/{reports.length} 份报告</span></section>
-      <section className="report-layout"><div className="card report-list">{visibleReports.map(item => <button key={item.run_id} className={selectedReport?.run_id === item.run_id ? "selected" : ""} onClick={() => setSelectedReportId(item.run_id)}><strong>{item.experiment_name}</strong><span>Run {item.run_id.slice(0, 8)} · 数据 {item.dataset_version} · 因子 {item.factor_version}</span><small>{formatTime(item.created_at)}</small></button>)}{reportListHint(reports.length, reportListLoading) && <div className="empty">{reportListHint(reports.length, reportListLoading)}</div>}{reports.length > 0 && visibleReports.length === 0 && <div className="empty">没有符合检索条件的报告。</div>}</div><div className="report-detail">{selectedReport && <section className="card report-identity" aria-label="当前报告身份"><div><span>完整 Run ID</span><code>{selectedReport.run_id}</code></div><div><span>归档 SHA-256</span><code>{selectedReport.checksum}</code></div><button className="secondary" onClick={openSelectedReportTask}>查看对应任务</button></section>}<div className="card report-preview">{selectedReport && visibleReportHtml ? <iframe title={selectedReport.experiment_name} srcDoc={visibleReportHtml} onLoad={e => bindReportNavigation(e.currentTarget.contentDocument)} sandbox="allow-same-origin" /> : <div className="empty">{selectedReport ? "正在加载报告预览…" : reports.length > 0 && visibleReports.length === 0 ? "没有符合检索条件的报告可预览。" : "暂无可预览报告。"}</div>}</div></div></section>
-    </>}<footer>研究结果仅用于课程研究，不构成投资建议。</footer></main></div>;
+      <section className="report-layout"><div className="card report-list">{visibleReports.map(item => <button key={item.run_id} className={selectedReport?.run_id === item.run_id ? "selected" : ""} aria-pressed={selectedReport?.run_id === item.run_id} onClick={() => { setSelectedReportId(item.run_id); revealDetail(".report-detail"); }}><strong>{item.experiment_name}</strong><span>Run {item.run_id.slice(0, 8)} · 数据 {item.dataset_version} · 因子 {item.factor_version}</span><small>{formatTime(item.created_at)}</small></button>)}{reportListHint(reports.length, reportListLoading) && <div className="empty">{reportListHint(reports.length, reportListLoading)}</div>}{reports.length > 0 && visibleReports.length === 0 && <div className="empty">没有符合检索条件的报告。</div>}</div><div className="report-detail">{selectedReport && <section className="card report-identity" aria-label="当前报告身份"><div><span>完整 Run ID</span><code>{selectedReport.run_id}</code></div><div><span>归档 SHA-256</span><code>{selectedReport.checksum}</code></div><button className="secondary" onClick={openSelectedReportTask}>查看对应任务</button></section>}<div className="card report-preview">{selectedReport && visibleReportHtml ? <iframe title={selectedReport.experiment_name} srcDoc={visibleReportHtml} onLoad={e => bindReportNavigation(e.currentTarget.contentDocument)} sandbox="allow-same-origin" /> : <div className="empty">{selectedReport ? previewError === selectedReport.run_id ? <span role="alert">报告预览加载失败 <button onClick={() => setPreviewRetry(n => n + 1)}>重新加载</button></span> : "正在加载报告预览…" : reports.length > 0 && visibleReports.length === 0 ? "没有符合检索条件的报告可预览。" : "暂无可预览报告。"}</div>}</div></div></section>
+    </>}<footer><button className="secondary" onClick={() => window.scrollTo(0,0)}>返回顶部 ↑</button>研究结果仅用于课程研究，不构成投资建议。</footer></main></div>;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

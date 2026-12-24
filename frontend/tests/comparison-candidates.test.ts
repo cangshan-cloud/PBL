@@ -13,3 +13,9 @@ test("comparison candidates explain an in-flight run and clear the hint after su
   assert.equal(comparisonCandidateHint([first], false), "还需完成一项研究任务才能生成对比。");
   assert.equal(comparisonCandidateHint([first, { status: "success", result: {} }], false), null);
 });
+
+test("summary-only candidates require a metrics artifact", () => {
+  const success = {status:"success", has_result:true};
+  assert.equal(comparisonCandidateHint([success, success], false), null);
+  assert.ok(comparisonCandidateHint([success, {...success, has_result:false}], false));
+});
